@@ -155,6 +155,50 @@
         }
       }
     },
+    "主 CDN 无法访问时可开启。重新打开视频或刷新页面后生效。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn this on if the primary CDN is unreachable. Reopen the video or refresh the page to apply."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主 CDN 无法访问时可开启。重新打开视频或刷新页面后生效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主 CDN 無法存取時可開啟。重新開啟影片或重新整理頁面後生效。"
+          }
+        }
+      }
+    },
+    "使用备用媒体 CDN": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Backup Media CDN"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用备用媒体 CDN"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用備用媒體 CDN"
+          }
+        }
+      }
+    },
     "首页": {
       "localizations": {
         "en": {

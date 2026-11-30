@@ -64,6 +64,9 @@ class PreferencesStore(
     /// Android client's MAX_CONCURRENT_DOWNLOAD_DEF).
     val maxConcurrentDownloads = intPref("max_concurrent_downloads", 2)
 
+    // Network
+    val useBackupMediaCdn = booleanPref("use_backup_media_cdn", false)
+
     // Domain
     val domainName = stringPref("domain_name", "https://hanime1.me")
     val selectedBaseUrl = stringPref("selectedBaseUrl", "https://hanime1.me")

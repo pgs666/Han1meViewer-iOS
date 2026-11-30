@@ -33,9 +33,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class KsoupHtmlParser(
-    baseUrl: String = DEFAULT_BASE_URI,
+class KsoupHtmlParser internal constructor(
+    baseUrl: String,
+    private val useBackupMediaCdn: () -> Boolean,
 ) : HtmlParser {
+    constructor(baseUrl: String = DEFAULT_BASE_URI) : this(baseUrl, { false })
+
     private val baseUri = baseUrl.trim().trimEnd('/').ifBlank { DEFAULT_BASE_URI }
     private val isAvSite = baseUri
         .substringAfter("://", baseUri)
@@ -138,7 +141,8 @@ class KsoupHtmlParser(
     }
 
     override fun parseVideo(html: String, videoCode: String): HanimeVideo {
-        val body = parseHtml(html).body()
+        val useBackupCdn = useBackupMediaCdn()
+        val body = parseHtml(html, useBackupCdn).body()
         val title = body.selectFirst("#shareBtn-title")?.text()?.trim().orEmpty()
         val detailWrapper = body.selectFirst("div.video-details-wrapper")
         val caption = detailWrapper?.selectFirst("div[class^=video-caption-text]")
@@ -156,7 +160,7 @@ class KsoupHtmlParser(
             uploadTime = uploadTime,
             views = views,
             tags = parseVideoTags(body),
-            sources = parsePlaybackSources(body),
+            sources = parsePlaybackSources(body, useBackupCdn),
             myList = parseVideoMyList(body),
             playlist = parseSeriesPlaylist(body),
             relatedHanimes = parseRelatedVideos(body),
@@ -290,7 +294,9 @@ class KsoupHtmlParser(
     }
 
     override fun parseComments(json: String): VideoComments {
-        val html = json.htmlField("comments")
+        val html = json.htmlField("comments").let {
+            if (useBackupMediaCdn()) it.replaceBackupMediaCdnHostsInText() else it
+        }
         val body = parseHtml(html).body()
         val csrfToken = body.selectFirst("input[name=_token]")?.attr("value")
         val currentUserId = body.selectFirst("input[name=comment-user-id]")?.attr("value")
@@ -311,7 +317,9 @@ class KsoupHtmlParser(
     }
 
     override fun parseCommentReplies(json: String): VideoComments {
-        val html = json.htmlField("replies")
+        val html = json.htmlField("replies").let {
+            if (useBackupMediaCdn()) it.replaceBackupMediaCdnHostsInText() else it
+        }
         val replyStart = parseHtml(html).body().selectFirst("div[id^=reply-start]")
             ?: return VideoComments(comments = emptyList())
 
@@ -326,7 +334,7 @@ class KsoupHtmlParser(
         return VideoComments(comments = comments)
     }
 
-    private fun parsePlaybackSources(body: Element): List<PlaybackSource> {
+    private fun parsePlaybackSources(body: Element, useBackupCdn: Boolean): List<PlaybackSource> {
         val declaredSources = body.selectFirst("video#player")
             ?.children()
             ?.mapNotNull { source ->
@@ -353,7 +361,10 @@ class KsoupHtmlParser(
                 VIDEO_SOURCE_REGEX.find(script.data())?.groupValues?.getOrNull(1)
             }
         return fallbackUrl
-            ?.let { listOf(PlaybackSource(label = "auto", url = it, isDefault = true)) }
+            ?.let { url ->
+                val mediaUrl = if (useBackupCdn) url.withBackupMediaCdnHost() else url
+                listOf(PlaybackSource(label = "auto", url = mediaUrl, isDefault = true))
+            }
             .orEmpty()
     }
 
@@ -588,7 +599,21 @@ class KsoupHtmlParser(
         return Element("div").appendChildren(this)
     }
 
-    private fun parseHtml(html: String) = Ksoup.parse(html, baseUri)
+    private fun parseHtml(html: String, useBackupCdn: Boolean = useBackupMediaCdn()) =
+        Ksoup.parse(html, baseUri).apply {
+            if (useBackupCdn) {
+                rewriteMediaAttribute("img[src], video[src], source[src]", "src")
+                rewriteMediaAttribute("video[poster]", "poster")
+            }
+        }
+
+    private fun Element.rewriteMediaAttribute(selector: String, attribute: String) {
+        for (element in select(selector)) {
+            val original = element.attr(attribute)
+            val rewritten = original.withBackupMediaCdnHost()
+            if (rewritten != original) element.attr(attribute, rewritten)
+        }
+    }
 
     private fun String.htmlField(fieldName: String): String {
         return runCatching {

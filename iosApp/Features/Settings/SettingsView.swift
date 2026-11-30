@@ -40,6 +40,7 @@ struct SettingsView: View {
     @State private var maxConcurrentDownloads: Int
     @State private var showPlayedIndicator: Bool
     @State private var showBottomProgress: Bool
+    @State private var useBackupMediaCdn: Bool
 
     init(environment: SharedAppEnvironment) {
         self.environment = environment
@@ -60,6 +61,7 @@ struct SettingsView: View {
         _maxConcurrentDownloads = State(initialValue: Int(prefs.maxConcurrentDownloads.get()))
         _showPlayedIndicator = State(initialValue: prefs.showPlayedIndicator.get())
         _showBottomProgress = State(initialValue: prefs.showBottomProgress.get())
+        _useBackupMediaCdn = State(initialValue: prefs.useBackupMediaCdn.get())
     }
 
     var body: some View {
@@ -380,6 +382,17 @@ struct SettingsView: View {
                             .lineLimit(1)
                     }
                 }
+            }
+            Toggle(isOn: $useBackupMediaCdn) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("使用备用媒体 CDN")
+                    Text("主 CDN 无法访问时可开启。重新打开视频或刷新页面后生效。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .onValueChange(of: useBackupMediaCdn) { newValue in
+                environment.preferences().useBackupMediaCdn.set(value: newValue)
             }
         } header: {
             Text("网络")
