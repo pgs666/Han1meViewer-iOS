@@ -39,6 +39,10 @@
     </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <!-- Avoid iPadOS windowed compatibility presentation. The app's
+         landscape layout is designed to fill the whole iPad display. -->
+    <key>UIRequiresFullScreen</key>
+    <true/>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
