@@ -57,6 +57,12 @@ struct Han1meViewerApp: App {
     var body: some Scene {
         WindowGroup {
             rootView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // iPadOS 26 windowed landscape mode reserves a horizontal
+                // rounded-corner safe area. Fill it with the app background
+                // instead of leaving the scene's default black side bars.
+                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                .ignoresSafeArea(.container, edges: .horizontal)
                 .environment(\.tabBarVisibility, tabBarVisibility)
                 .environment(\.searchFeature, sharedEnvironment.searchFeature())
                 .onAppear {
