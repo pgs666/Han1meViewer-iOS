@@ -6835,6 +6835,10 @@
         }
       }
     },
+    "视频卡片列数": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Video Card Columns"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"视频卡片列数"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"影片卡片欄數"}}}},
+    "保持默认布局": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keep Default Layout"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"保持默认布局"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"保留預設版面"}}}},
+    "%lld 列": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Columns: %lld"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%lld 列"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"%lld 欄"}}}},
+    "手动选择后，搜索结果使用网格；窄窗口会自动减少列数。": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Choose a column count to show search results as a grid. Narrow windows use fewer columns."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"手动选择后，搜索结果使用网格；窄窗口会自动减少列数。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"手動選擇後，搜尋結果會使用格狀版面；窄視窗會自動減少欄數。"}}}},
     "备用": {
       "localizations": {
         "en": {

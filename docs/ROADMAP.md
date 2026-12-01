@@ -30,5 +30,4 @@ Android 有、iOS 暂无的布局类配置，按需补：
 
 | 配置 | 说明 |
 |------|------|
-| 搜索结果网格列数 | Android `SearchGridColumnsDialog` |
 | 首页横向卡片数量 | Android `HorizontalCardCountDialog` |

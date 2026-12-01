@@ -129,11 +129,7 @@ struct ArtistVideosView: View {
                 .padding(.top, 80)
                 .frame(maxWidth: .infinity)
             } else {
-                LazyVGrid(
-                    columns: gridColumns,
-                    alignment: .leading,
-                    spacing: 12
-                ) {
+                VideoCardGrid(defaultColumns: gridColumns, alignment: .leading) {
                     ForEach(snapshot.results) { video in
                         NavigationLink {
                             VideoDetailView(

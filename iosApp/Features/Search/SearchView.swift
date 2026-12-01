@@ -3,6 +3,7 @@ import UIKit
 import Han1meShared
 
 struct SearchView: View {
+    @AppStorage(VideoCardGridPreference.key) private var videoGridColumns = VideoCardGridPreference.automatic
     @State private var keyword = ""
     @State private var isShowingFilters = false
     @State private var catalog = SearchOptionCatalog.empty
@@ -107,7 +108,11 @@ struct SearchView: View {
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let snapshot), .loadingMore(let snapshot):
-            resultList(snapshot: snapshot)
+            if VideoCardGridPreference.requestedCount(videoGridColumns) != nil {
+                resultGrid(snapshot: snapshot)
+            } else {
+                resultList(snapshot: snapshot)
+            }
         }
     }
 
@@ -213,39 +218,14 @@ struct SearchView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(snapshot.results) { video in
-                        NavigationLink {
-                            VideoDetailView(
-                                videoCode: video.videoCode,
-                                videoFeature: videoFeature,
-                                commentFeature: commentFeature
-                            )
-                        } label: {
-                            SearchResultRow(
-                                video: video,
-                                coverLayout: viewModel.filters.isHanimeOnly ? .hanimePortrait : .landscape
-                            )
-                        }
-                        .onAppear {
-                            viewModel.loadMoreIfNeeded(currentItemID: video.id)
+                        resultLink(video) {
+                            SearchResultRow(video: video, coverLayout: resultCoverLayout)
                         }
                     }
                     searchFooter(snapshot: snapshot)
                 }
             } header: {
-                HStack {
-                    Text("结果")
-                    Spacer()
-                    Button {
-                        keyword = ""
-                        viewModel.showHistory()
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回搜索历史")
-                    .foregroundStyle(.secondary)
-                }
+                resultHeading
             }
         }
         .refreshable {
@@ -257,6 +237,71 @@ struct SearchView: View {
             await viewModel.refresh()
         }
         .listStyle(.insetGrouped)
+    }
+
+    private func resultGrid(snapshot: SearchScreenSnapshot) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                resultHeading
+                if snapshot.results.isEmpty {
+                    Text("没有找到结果。")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VideoCardGrid(defaultColumns: [GridItem(.adaptive(minimum: 160), spacing: 12)]) {
+                        ForEach(snapshot.results) { video in
+                            resultLink(video) {
+                                SearchVideoCard(video: video, coverLayout: resultCoverLayout)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    searchFooter(snapshot: snapshot)
+                }
+            }
+            .padding(16)
+        }
+        .background(Color(.systemGroupedBackground))
+        .refreshable { await viewModel.refresh() }
+    }
+
+    private var resultCoverLayout: VideoCoverLayout {
+        viewModel.filters.isHanimeOnly ? .hanimePortrait : .landscape
+    }
+
+    private var resultHeading: some View {
+        HStack {
+            Text("结果")
+            Spacer()
+            Button {
+                keyword = ""
+                viewModel.showHistory()
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回搜索历史")
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func resultLink<Label: View>(
+        _ video: SearchVideoRow,
+        @ViewBuilder label: @escaping () -> Label
+    ) -> some View {
+        NavigationLink {
+            VideoDetailView(
+                videoCode: video.videoCode,
+                videoFeature: videoFeature,
+                commentFeature: commentFeature
+            )
+        } label: {
+            label()
+        }
+        .onAppear {
+            viewModel.loadMoreIfNeeded(currentItemID: video.id)
+        }
     }
 
     @ViewBuilder

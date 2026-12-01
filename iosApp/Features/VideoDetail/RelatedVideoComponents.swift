@@ -136,7 +136,7 @@ struct RelatedVideoGrid: View {
             Text("相关影片")
                 .font(.headline)
 
-            LazyVGrid(columns: columns, spacing: 12) {
+            VideoCardGrid(defaultColumns: columns) {
                 ForEach(videos) { video in
                     NavigationLink {
                         VideoDetailView(videoCode: video.videoCode, videoFeature: videoFeature, commentFeature: commentFeature)
@@ -171,9 +171,8 @@ struct TabletRelatedSidebar: View {
                 .padding(.vertical, 14)
 
             if coverLayout == .hanimePortrait {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: 2),
-                    spacing: 12
+                VideoCardGrid(
+                    defaultColumns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: 2)
                 ) {
                     ForEach(videos) { video in
                         NavigationLink {
