@@ -65,10 +65,14 @@ extension VideoCardCover where Overlay == EmptyView {
     }
 }
 
+enum VideoCardSurfaceMetrics {
+    static let padding: CGFloat = 8
+}
+
 private struct VideoCardSurfaceModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .padding(8)
+            .padding(VideoCardSurfaceMetrics.padding)
             .background(cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }

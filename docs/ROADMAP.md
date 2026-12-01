@@ -24,10 +24,6 @@ iOS 端已对齐 Android 上游的核心链路：浏览、搜索、视频详情�
 | mpv 播放器设置 | iOS 端使用 KSPlayer，不适用 |
 | Firebase / Android 更新通道 / Widget / WorkManager | Android 平台特性，iOS 不适用 |
 
-## 细粒度设置项差距
+## 布局设置
 
-Android 有、iOS 暂无的布局类配置，按需补：
-
-| 配置 | 说明 |
-|------|------|
-| 首页横向卡片数量 | Android `HorizontalCardCountDialog` |
+iPad 可在「设置 → 界面 → 视频卡片大小」调整首页横向卡片和影片网格，支持即时预览。与 Android 不同，iOS 使用一套共用列数，不按窗口宽度分别保存。

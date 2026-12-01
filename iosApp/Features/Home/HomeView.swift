@@ -306,33 +306,70 @@ private struct HomeCategorySection: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, VideoCardLayoutMetrics.homeSideInset)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(section.videos) { video in
-                        NavigationLink {
-                            VideoDetailView(videoCode: video.videoCode, videoFeature: videoFeature, commentFeature: commentFeature)
-                        } label: {
-                            HomeVideoCard(video: video)
-                        }
-                        .buttonStyle(.plain)
+            HomeVideoCardRail { cardWidth in
+                ForEach(section.videos) { video in
+                    NavigationLink {
+                        VideoDetailView(videoCode: video.videoCode, videoFeature: videoFeature, commentFeature: commentFeature)
+                    } label: {
+                        HomeVideoCard(video: video, width: cardWidth)
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
 }
 
-private struct HomeVideoCard: View {
+/// Measure the visible scroll viewport, not the unbounded width of its content.
+/// Settings previews use this same rail and card.
+struct HomeVideoCardRail<Content: View>: View {
+    @AppStorage(VideoCardGridPreference.key) private var preferredColumns = VideoCardGridPreference.automatic
+    @State private var viewportWidth: CGFloat = 0
+    private let content: (CGFloat) -> Content
+
+    init(@ViewBuilder content: @escaping (CGFloat) -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        let requested = VideoCardGridPreference.requestedCount(preferredColumns)
+        let width = VideoCardLayoutMetrics.homeCoverWidth(requested: requested, viewportWidth: viewportWidth)
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: VideoCardLayoutMetrics.spacing) {
+                content(width)
+            }
+            .padding(.horizontal, VideoCardLayoutMetrics.homeSideInset)
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width.rounded(.down)
+        } action: { width in
+            viewportWidth = width
+        }
+    }
+}
+
+struct HomeVideoCard: View {
     let video: HomeVideoRow
+    let width: CGFloat
+
+    private var resizeWidth: CGFloat {
+        // Keep the existing default request; bucket larger covers so small
+        // changes to window width don't create a new image request every point.
+        let defaultWidth = VideoCardLayoutMetrics.defaultHomeCoverWidth
+        guard width > defaultWidth else { return defaultWidth }
+        let bucket: CGFloat = 64
+        let roundedWidth: CGFloat = (width / bucket).rounded(.up) * bucket
+        return min(roundedWidth, 640)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             VideoCardCover(
                 urlString: video.coverUrl,
-                resizeWidth: 184,
+                resizeWidth: resizeWidth,
                 layout: .landscape,
                 cornerRadius: 12
             ) {
@@ -362,7 +399,7 @@ private struct HomeVideoCard: View {
                     }
                 }
             }
-            .frame(width: 184)
+            .frame(width: width)
 
             Text(video.title)
                 .font(.subheadline.weight(.semibold))
@@ -385,7 +422,7 @@ private struct HomeVideoCard: View {
             }
             .frame(height: 17)
         }
-        .frame(width: 184, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .videoCardSurface()
     }
 }

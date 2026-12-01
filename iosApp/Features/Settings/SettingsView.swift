@@ -10,7 +10,6 @@ struct SettingsView: View {
     @State private var cacheSizeText = String(localized: "计算中…")
     @State private var crashReportSummary = CrashReporter.latestReportSummary()
     @AppStorage(AppLogger.enabledKey) private var diagnosticLoggingEnabled = true
-    @AppStorage(VideoCardGridPreference.key) private var videoGridColumns = VideoCardGridPreference.automatic
     @State private var logSizeText = "—"
     @State private var selectedDomain = AppDomain.usesCustomMirror
         ? "custom:\(AppDomain.currentHomeURL)"
@@ -263,15 +262,11 @@ struct SettingsView: View {
     private var uiSection: some View {
         Section("界面") {
             if VideoCardGridPreference.isAvailable {
-                Picker("视频卡片列数", selection: $videoGridColumns) {
-                    Text("保持默认布局").tag(VideoCardGridPreference.automatic)
-                    ForEach(VideoCardGridPreference.choices, id: \.self) { count in
-                        Text("\(count) 列").tag(count)
-                    }
+                NavigationLink {
+                    VideoCardLayoutSettingsView()
+                } label: {
+                    SettingsNavigationRow(title: "视频卡片大小", systemImage: "square.grid.2x2")
                 }
-                Text("手动选择后，搜索结果使用网格；窄窗口会自动减少列数。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             Toggle("显示已看标记", isOn: $showPlayedIndicator)

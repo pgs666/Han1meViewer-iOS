@@ -15,6 +15,38 @@ enum VideoCardGridPreference {
     }
 }
 
+/// Shared sizing for actual video grids and horizontally scrolling home cards.
+/// Widths here include the card's surface padding, but not the gap between cards.
+enum VideoCardLayoutMetrics {
+    static let spacing: CGFloat = 12
+    static let minimumCardWidth: CGFloat = 112
+    static let homeSideInset: CGFloat = 16
+    static let defaultHomeCoverWidth: CGFloat = 184
+
+    static func fittingColumns(requested: Int, availableWidth: CGFloat) -> Int {
+        let columnStride: CGFloat = minimumCardWidth + spacing
+        let widthWithTrailingSpacing: CGFloat = availableWidth + spacing
+        var count = requested
+        while count > 1 {
+            let requiredWidth: CGFloat = CGFloat(count) * columnStride
+            if requiredWidth <= widthWithTrailingSpacing { break }
+            count -= 1
+        }
+        return count
+    }
+
+    static func homeCoverWidth(requested: Int?, viewportWidth: CGFloat) -> CGFloat {
+        let availableWidth: CGFloat = viewportWidth - 2 * homeSideInset
+        guard let requested, availableWidth.isFinite, availableWidth > 0 else {
+            return defaultHomeCoverWidth
+        }
+        let count = fittingColumns(requested: requested, availableWidth: availableWidth)
+        let gaps: CGFloat = CGFloat(count - 1) * spacing
+        let cardWidth: CGFloat = (availableWidth - gaps) / CGFloat(count)
+        return max(1, cardWidth - 2 * VideoCardSurfaceMetrics.padding)
+    }
+}
+
 /// Honors the iPad column preference without changing any screen's default
 /// grid. Use the actual container width, not the device's screen bounds:
 /// on iPad a navigation pane or a resized window can be much narrower.
@@ -37,7 +69,7 @@ struct VideoCardGrid<Content: View>: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: alignment, spacing: 12, content: content)
+        LazyVGrid(columns: columns, alignment: alignment, spacing: VideoCardLayoutMetrics.spacing, content: content)
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.size.width.rounded(.down)
             } action: { width in
@@ -49,17 +81,8 @@ struct VideoCardGrid<Content: View>: View {
         guard let requested = VideoCardGridPreference.requestedCount(preferredColumns),
               availableWidth > 0 else { return defaultColumns }
 
-        let spacing: CGFloat = 12
-        let minimumCardWidth: CGFloat = 112
-        let columnStride: CGFloat = minimumCardWidth + spacing
-        let widthWithTrailingSpacing: CGFloat = availableWidth + spacing
-        var fittingCount = requested
-        while fittingCount > 1 {
-            let requiredWidth: CGFloat = CGFloat(fittingCount) * columnStride
-            if requiredWidth <= widthWithTrailingSpacing { break }
-            fittingCount -= 1
-        }
-        let column = GridItem(.flexible(minimum: 0), spacing: spacing)
+        let fittingCount = VideoCardLayoutMetrics.fittingColumns(requested: requested, availableWidth: availableWidth)
+        let column = GridItem(.flexible(minimum: 0), spacing: VideoCardLayoutMetrics.spacing)
         return Array(repeating: column, count: fittingCount)
     }
 }
