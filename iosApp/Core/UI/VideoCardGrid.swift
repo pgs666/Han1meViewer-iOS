@@ -16,15 +16,15 @@ enum VideoCardGridPreference {
 }
 
 /// Shared sizing for actual video grids and horizontally scrolling home cards.
-/// Widths here include the card's surface padding, but not the gap between cards.
 enum VideoCardLayoutMetrics {
     static let spacing: CGFloat = 12
-    static let minimumCardWidth: CGFloat = 112
+    // Manual column fitting uses the whole card, including its surface padding.
+    static let minimumManualCardWidth: CGFloat = 144
     static let homeSideInset: CGFloat = 16
     static let defaultHomeCoverWidth: CGFloat = 184
 
     static func fittingColumns(requested: Int, availableWidth: CGFloat) -> Int {
-        let columnStride: CGFloat = minimumCardWidth + spacing
+        let columnStride: CGFloat = minimumManualCardWidth + spacing
         let widthWithTrailingSpacing: CGFloat = availableWidth + spacing
         var count = requested
         while count > 1 {

@@ -39,10 +39,6 @@
     </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
-    <!-- Avoid iPadOS windowed compatibility presentation. The app's
-         landscape layout is designed to fill the whole iPad display. -->
-    <key>UIRequiresFullScreen</key>
-    <true/>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
@@ -52,8 +48,10 @@
         <key>UIApplicationSupportsMultipleScenes</key>
         <false/>
     </dict>
-    <key>UILaunchScreen</key>
-    <dict/>
+    <key>UILaunchStoryboardName</key>
+    <string>LaunchScreen</string>
+    <key>UILaunchStoryboardName~ipad</key>
+    <string>LaunchScreen</string>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

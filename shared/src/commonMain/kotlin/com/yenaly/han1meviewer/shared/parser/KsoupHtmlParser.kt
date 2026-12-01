@@ -268,9 +268,7 @@ class KsoupHtmlParser internal constructor(
     }
 
     override fun parseComments(json: String): VideoComments {
-        val html = json.htmlField("comments").let {
-            if (useBackupMediaCdn()) it.replaceBackupMediaCdnHostsInText() else it
-        }
+        val html = json.htmlField("comments")
         val body = parseHtml(html).body()
         val csrfToken = body.selectFirst("input[name=_token]")?.attr("value")
         val currentUserId = body.selectFirst("input[name=comment-user-id]")?.attr("value")
@@ -291,9 +289,7 @@ class KsoupHtmlParser internal constructor(
     }
 
     override fun parseCommentReplies(json: String): VideoComments {
-        val html = json.htmlField("replies").let {
-            if (useBackupMediaCdn()) it.replaceBackupMediaCdnHostsInText() else it
-        }
+        val html = json.htmlField("replies")
         val replyStart = parseHtml(html).body().selectFirst("div[id^=reply-start]")
             ?: return VideoComments(comments = emptyList())
 

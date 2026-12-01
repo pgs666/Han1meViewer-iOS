@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Han1meShared
 
@@ -14,6 +15,7 @@ final class HomeViewModel: ObservableObject {
 
     private let homeFeature: HomeFeature
     private var loadTask: Task<Void, Never>?
+    private var trailerTask: Task<Void, Never>?
     private var loadGeneration = 0
 
     init(homeFeature: HomeFeature) {
@@ -22,6 +24,7 @@ final class HomeViewModel: ObservableObject {
 
     deinit {
         loadTask?.cancel()
+        trailerTask?.cancel()
     }
 
     func loadIfNeeded() {
@@ -34,9 +37,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func load() {
-        loadTask?.cancel()
-        loadGeneration += 1
-        let generation = loadGeneration
+        let generation = beginLoad()
         state = .loading
         loadTask = Task { [weak self] in
             await self?.loadHome(generation: generation)
@@ -44,10 +45,15 @@ final class HomeViewModel: ObservableObject {
     }
 
     func refresh() async {
-        loadTask?.cancel()
-        loadGeneration += 1
-        let generation = loadGeneration
+        let generation = beginLoad()
         await loadHome(generation: generation)
+    }
+
+    private func beginLoad() -> Int {
+        loadTask?.cancel()
+        trailerTask?.cancel()
+        loadGeneration += 1
+        return loadGeneration
     }
 
     private func loadHome(generation: Int) async {
@@ -56,7 +62,11 @@ final class HomeViewModel: ObservableObject {
                 try await self.homeFeature.loadHome()
             }
             guard !Task.isCancelled, generation == loadGeneration else { return }
-            state = .loaded(HomeScreenSnapshot(snapshot))
+            let home = HomeScreenSnapshot(snapshot)
+            state = .loaded(home)
+            if !AppDomain.isAVSite, !home.sections.contains(where: { $0.key == Self.trailerKey }) {
+                startTrailerLoad(generation: generation)
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -67,11 +77,38 @@ final class HomeViewModel: ObservableObject {
             )
         }
     }
+
+    private static let trailerKey = "newAnimeTrailer"
+
+    private static var trailersHidden: Bool {
+        let hidden = UserDefaults.standard.string(forKey: "home_section_hidden") ?? "aiGenerated"
+        return hidden.split(separator: ",").contains(Substring(trailerKey))
+    }
+
+    private func startTrailerLoad(generation: Int) {
+        let homeFeature = self.homeFeature
+        trailerTask = Task { [weak self, homeFeature] in
+            // A hidden rail costs no search request. If the user unhides it in
+            // Settings, finish this phase without requiring a homepage refresh.
+            let changes = NotificationCenter.default.notifications(named: UserDefaults.didChangeNotification)
+            if Self.trailersHidden {
+                for await _ in changes {
+                    if Task.isCancelled { return }
+                    if !Self.trailersHidden { break }
+                }
+            }
+            guard !Task.isCancelled, let trailer = try? await homeFeature.loadTrailers() else { return }
+            guard !Task.isCancelled, let self, generation == self.loadGeneration,
+                  case .loaded(var home) = self.state, let row = HomeSectionRow(trailer) else { return }
+            home.sections.append(row)
+            self.state = .loaded(home)
+        }
+    }
 }
 
 struct HomeScreenSnapshot {
     let banner: HomeBannerRow?
-    let sections: [HomeSectionRow]
+    var sections: [HomeSectionRow]
 
     init(_ snapshot: HomeFeedSnapshot) {
         if let title = snapshot.bannerTitle {
@@ -91,32 +128,7 @@ struct HomeScreenSnapshot {
                 return nil
             }
 
-            let videoCount = Int(section.videoCount())
-            let videos = (0..<videoCount).compactMap { videoIndex -> HomeVideoRow? in
-                guard let video = section.videoAt(index: Int32(videoIndex)) else {
-                    return nil
-                }
-                return HomeVideoRow(
-                    videoCode: video.videoCode,
-                    title: video.title,
-                    coverUrl: video.coverUrl,
-                    duration: video.duration,
-                    views: video.views,
-                    uploadTime: video.uploadTime,
-                    artist: video.artist,
-                    reviews: video.reviews
-                )
-            }
-
-            guard !videos.isEmpty else {
-                return nil
-            }
-
-            return HomeSectionRow(
-                key: section.key,
-                title: HomeSectionRow.localizedTitle(for: section.key, isAVSite: AppDomain.isAVSite),
-                videos: videos
-            )
+            return HomeSectionRow(section)
         }
     }
 }
@@ -138,6 +150,25 @@ struct HomeSectionRow: Identifiable {
     let videos: [HomeVideoRow]
 
     var id: String { key }
+
+    init?(_ snapshot: HomeSectionSnapshot) {
+        key = snapshot.key
+        title = Self.localizedTitle(for: snapshot.key)
+        videos = (0..<Int(snapshot.videoCount())).compactMap { index in
+            guard let video = snapshot.videoAt(index: Int32(index)) else { return nil }
+            return HomeVideoRow(
+                videoCode: video.videoCode,
+                title: video.title,
+                coverUrl: video.coverUrl,
+                duration: video.duration,
+                views: video.views,
+                uploadTime: video.uploadTime,
+                artist: video.artist,
+                reviews: video.reviews
+            )
+        }
+        guard !videos.isEmpty else { return nil }
+    }
 
     static func localizedTitle(for key: String, isAVSite: Bool = AppDomain.isAVSite) -> String {
         if isAVSite {

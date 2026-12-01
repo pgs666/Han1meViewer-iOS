@@ -3,6 +3,11 @@ import SwiftUI
 struct VideoCardLayoutSettingsView: View {
     @AppStorage(VideoCardGridPreference.key) private var columns = VideoCardGridPreference.automatic
     @State private var previewLayout: PreviewLayout = .home
+    @State private var previewWidth: CGFloat = 0
+
+    private static let sampleCount = 12
+    private static let gridMinimum: CGFloat = 160
+    private static let gridInset: CGFloat = 16
 
     private enum PreviewLayout: Hashable {
         case home
@@ -16,6 +21,11 @@ struct VideoCardLayoutSettingsView: View {
                     .padding(.horizontal, 16)
 
                 preview
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.size.width.rounded(.down)
+                    } action: { width in
+                        previewWidth = width
+                    }
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 16)
@@ -59,12 +69,40 @@ struct VideoCardLayoutSettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
+                if let count = effectivePreviewCount {
+                    Text("当前预览列数：\(count)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 if previewLayout == .grid {
                     Text("默认布局下，主搜索保留列表样式。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    private var effectivePreviewCount: Int? {
+        let inset = previewLayout == .home ? VideoCardLayoutMetrics.homeSideInset : Self.gridInset
+        let availableWidth = previewWidth - 2 * inset
+        guard availableWidth.isFinite, availableWidth > 0 else { return nil }
+
+        if let requested = VideoCardGridPreference.requestedCount(columns) {
+            return VideoCardLayoutMetrics.fittingColumns(requested: requested, availableWidth: availableWidth)
+        }
+
+        let spacing = VideoCardLayoutMetrics.spacing
+        switch previewLayout {
+        case .home:
+            // At the start of the fixed-width rail only its leading inset is visible.
+            let cardWidth = VideoCardLayoutMetrics.defaultHomeCoverWidth + 2 * VideoCardSurfaceMetrics.padding
+            let fullyVisible = Int((previewWidth - inset + spacing) / (cardWidth + spacing))
+            return min(Self.sampleCount, fullyVisible)
+        case .grid:
+            let columns = Int((availableWidth + spacing) / (Self.gridMinimum + spacing))
+            return min(Self.sampleCount, max(1, columns))
         }
     }
 
@@ -92,19 +130,21 @@ struct VideoCardLayoutSettingsView: View {
             }
         case .grid:
             // Existing grids still use adaptive columns when the preference is automatic.
-            VideoCardGrid(defaultColumns: [GridItem(.adaptive(minimum: 160), spacing: 12)]) {
+            VideoCardGrid(defaultColumns: [
+                GridItem(.adaptive(minimum: Self.gridMinimum), spacing: VideoCardLayoutMetrics.spacing)
+            ]) {
                 ForEach(videos) { video in
                     SearchVideoCard(video: video)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Self.gridInset)
         }
     }
 
     private var sampleVideos: [SearchVideoRow] {
         let title = String(localized: "示例影片")
         let artist = String(localized: "示例作者")
-        return (1...12).map { index in
+        return (1...Self.sampleCount).map { index in
             SearchVideoRow(
                 videoCode: "preview-\(index)",
                 title: "\(title) \(index.formatted())",

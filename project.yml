@@ -32,6 +32,7 @@ targets:
       - path: iosApp
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: com.yenaly.han1meviewer.ios
         INFOPLIST_FILE: iosApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: iosApp/Han1meViewer.entitlements

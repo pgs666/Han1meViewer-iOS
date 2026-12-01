@@ -30,30 +30,7 @@ class HomeFeature(
             onSessionCleared()
             throw DomainException(DomainError.Auth("Login session expired. Please sign in again."))
         }
-        val feedSections = homePage.sections + listOfNotNull(loadTrailerSection())
-        val sections = feedSections.mapNotNull { section ->
-            val videos = section.items.map { item ->
-                HomeVideoSnapshot(
-                    videoCode = item.videoCode,
-                    title = item.title,
-                    coverUrl = item.coverUrl,
-                    duration = item.duration,
-                    views = item.views,
-                    uploadTime = item.uploadTime,
-                    artist = item.currentArtist,
-                    reviews = item.reviews,
-                )
-            }
-            if (videos.isEmpty()) {
-                null
-            } else {
-                HomeSectionSnapshot(
-                    key = section.key,
-                    title = section.key,
-                    videos = videos.take(MAX_SECTION_VIDEOS),
-                )
-            }
-        }
+        val sections = homePage.sections.mapNotNull { it.toSnapshot() }
         return HomeFeedSnapshot(
             username = homePage.username,
             avatarUrl = homePage.avatarUrl,
@@ -68,7 +45,9 @@ class HomeFeature(
         )
     }
 
-    private suspend fun loadTrailerSection(): HomeSection? {
+    /** Best-effort second phase; a slow or unavailable search does not delay the primary feed. */
+    @Throws(Exception::class)
+    suspend fun loadTrailers(): HomeSectionSnapshot? {
         val repository = searchRepository ?: return null
         if (siteDomain.equals("javchu.com", ignoreCase = true) ||
             siteDomain.endsWith(".javchu.com", ignoreCase = true)
@@ -87,7 +66,27 @@ class HomeFeature(
             // A missing/unavailable trailer feed must not take down the homepage.
             return null
         }
-        return items.takeIf { it.isNotEmpty() }?.let { HomeSection(TRAILER_SECTION, TRAILER_SECTION, it) }
+        return HomeSection(TRAILER_SECTION, TRAILER_SECTION, items).toSnapshot()
+    }
+
+    private fun HomeSection.toSnapshot(): HomeSectionSnapshot? {
+        if (items.isEmpty()) return null
+        return HomeSectionSnapshot(
+            key = key,
+            title = key,
+            videos = items.take(MAX_SECTION_VIDEOS).map { item ->
+                HomeVideoSnapshot(
+                    videoCode = item.videoCode,
+                    title = item.title,
+                    coverUrl = item.coverUrl,
+                    duration = item.duration,
+                    views = item.views,
+                    uploadTime = item.uploadTime,
+                    artist = item.currentArtist,
+                    reviews = item.reviews,
+                )
+            },
+        )
     }
 
     private companion object {

@@ -53,10 +53,10 @@ class KtorSearchRepositoryTest {
             override suspend fun getHomePage() = HomePage(null, null, null, null, emptyList(), null)
         }
 
-        val home = withContext(Dispatchers.Default) {
-            HomeFeature(homeRepository, searchRepository = repository).loadHome()
-        }
-        val section = assertNotNull(home.homeSectionAt(0))
+        val feature = HomeFeature(homeRepository, searchRepository = repository)
+        val section = assertNotNull(withContext(Dispatchers.Default) {
+            feature.loadTrailers()
+        })
         assertEquals("newAnimeTrailer", section.key)
         assertEquals(1, section.videoCount())
         assertEquals("7777", section.videoAt(0)?.videoCode)

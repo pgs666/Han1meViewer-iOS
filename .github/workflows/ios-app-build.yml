@@ -159,6 +159,7 @@ jobs:
       - name: Package unsigned IPA
         run: |
           APP_PATH="$(pwd)/build/Build/Products/Debug-iphoneos/Han1meViewer.app"
+          python3 scripts/check_ipad_bundle.py "$APP_PATH"
           IPA_DIR="$(pwd)/build/ipa"
           mkdir -p "$IPA_DIR/Payload"
           cp -R "$APP_PATH" "$IPA_DIR/Payload/"

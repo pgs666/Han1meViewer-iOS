@@ -37,6 +37,9 @@ final class AppOrientationController {
     }
 
     func lockForFullscreen(to orientation: VideoFullscreenOrientation) {
+        // On iPad, fullscreen is relative to the current (possibly resized)
+        // scene. Never narrow its advertised orientations or rotate the window.
+        guard UIDevice.current.userInterfaceIdiom != .pad else { return }
         if orientationBeforeFullscreen == nil {
             orientationBeforeFullscreen = currentInterfaceOrientation
             supportedOrientationsBeforeFullscreen = supportedOrientations
@@ -46,6 +49,7 @@ final class AppOrientationController {
     }
 
     func unlockAfterFullscreen() {
+        guard UIDevice.current.userInterfaceIdiom != .pad else { return }
         let previousMask = supportedOrientationsBeforeFullscreen ?? Self.defaultMask
         let previousOrientation = orientationBeforeFullscreen?.normalized(for: previousMask) ?? previousMask.preferredOrientation
         orientationBeforeFullscreen = nil

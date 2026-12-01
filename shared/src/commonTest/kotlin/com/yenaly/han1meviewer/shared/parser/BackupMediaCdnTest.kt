@@ -1,6 +1,8 @@
 package com.yenaly.han1meviewer.shared.parser
 
 import com.yenaly.han1meviewer.shared.model.SearchParams
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -12,10 +14,6 @@ class BackupMediaCdnTest {
             "https://1497203185.rsc.cdn77.org$suffix",
             "https://VDOWNLOAD.HEMBED.COM$suffix".withBackupMediaCdnHost(),
         )
-        assertEquals(
-            "<img src=\"https://1497203185.rsc.cdn77.org/avatar.jpg\">",
-            "<img src=\"https://vdownload.hembed.com/avatar.jpg\">".replaceBackupMediaCdnHostsInText(),
-        )
         listOf(
             "https://vdownload.hembed.com.evil.example/media.mp4",
             "https:/media.mp4",
@@ -23,6 +21,73 @@ class BackupMediaCdnTest {
             "/media/vdownload.hembed.com/file.mp4",
             "file:///vdownload.hembed.com/file.mp4",
         ).forEach { url -> assertEquals(url, url.withBackupMediaCdnHost()) }
+    }
+
+    @Test
+    fun rewritesOnlyDomMediaInCommentsAndPreservesTextAndQueries() {
+        val parser = KsoupHtmlParser("https://hanime1.me") { true }
+        val html = """
+            <div>
+              <div id="comment-start">
+                <div>
+                  <img src="https://vdownload.hembed.com/avatar.jpg?token=a%2Bb&amp;id=1">
+                  <div class="comment-index-text"><a>Alice</a><span>now</span></div>
+                  <div class="comment-index-text">
+                    Keep https://vdownload.hembed.com/comment?token=a%2Bb&amp;id=1 and
+                    <a href="https://vdownload.hembed.com/link?token=a%2Bb&amp;id=2">this link</a>.
+                  </div>
+                </div>
+                <div></div>
+                <div id="reply-section-wrapper-1"></div>
+                <div class="load-replies-btn">查看 1 則回覆</div>
+              </div>
+            </div>
+        """.trimIndent()
+
+        val comments = parser.parseComments(
+            JsonObject(mapOf("comments" to JsonPrimitive(html))).toString(),
+        )
+
+        val comment = comments.comments.single()
+        assertEquals(
+            "https://1497203185.rsc.cdn77.org/avatar.jpg?token=a%2Bb&id=1",
+            comment.avatarUrl,
+        )
+        assertEquals(
+            "Keep https://vdownload.hembed.com/comment?token=a%2Bb&id=1 and this link.",
+            comment.content,
+        )
+    }
+
+    @Test
+    fun rewritesOnlyDomMediaInRepliesAndPreservesTextAndQueries() {
+        val parser = KsoupHtmlParser("https://hanime1.me") { true }
+        val html = """
+            <div id="reply-start-1">
+              <div>
+                <img src="//vdownload.hembed.com/reply.jpg?key=a%2Bb&amp;part=2">
+                <div class="comment-index-text"><a>Bob</a><span>now</span></div>
+                <div class="comment-index-text">
+                  Reply https://vdownload.hembed.com/reply?key=a%2Bb&amp;part=2
+                </div>
+              </div>
+              <div></div>
+            </div>
+        """.trimIndent()
+
+        val replies = parser.parseCommentReplies(
+            JsonObject(mapOf("replies" to JsonPrimitive(html))).toString(),
+        )
+
+        val reply = replies.comments.single()
+        assertEquals(
+            "https://1497203185.rsc.cdn77.org/reply.jpg?key=a%2Bb&part=2",
+            reply.avatarUrl,
+        )
+        assertEquals(
+            "Reply https://vdownload.hembed.com/reply?key=a%2Bb&part=2",
+            reply.content,
+        )
     }
 
     @Test
