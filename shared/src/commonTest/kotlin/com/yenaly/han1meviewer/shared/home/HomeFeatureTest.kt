@@ -3,9 +3,15 @@ package com.yenaly.han1meviewer.shared.home
 import com.yenaly.han1meviewer.shared.auth.LoginSessionMarker
 import com.yenaly.han1meviewer.shared.model.DomainError
 import com.yenaly.han1meviewer.shared.model.DomainException
+import com.yenaly.han1meviewer.shared.model.HanimeInfo
 import com.yenaly.han1meviewer.shared.model.HomePage
+import com.yenaly.han1meviewer.shared.model.HomeSection
+import com.yenaly.han1meviewer.shared.model.PageResult
+import com.yenaly.han1meviewer.shared.model.SearchParams
 import com.yenaly.han1meviewer.shared.repository.HomeRepository
+import com.yenaly.han1meviewer.shared.repository.SearchRepository
 import com.yenaly.han1meviewer.shared.session.MemorySessionStore
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,6 +63,41 @@ class HomeFeatureTest {
 
         assertEquals("Alice", snapshot.username)
         assertTrue(store.loadCookies().isNotEmpty())
+    }
+
+    @Test
+    fun trailerTimeoutDoesNotPreventTheRestOfTheHomeFeed() = runTest {
+        val feature = HomeFeature(
+            repository = FakeHomeRepository(homePage(null, null).copy(sections = listOf(
+                HomeSection("cosplay", "cosplay", listOf(HanimeInfo("Cosplay", "42", null, null))),
+            ))),
+            searchRepository = object : SearchRepository {
+                override suspend fun search(params: SearchParams, page: Int): PageResult<HanimeInfo> =
+                    awaitCancellation()
+            },
+        )
+
+        val snapshot = feature.loadHome()
+        assertEquals(1, snapshot.homeSectionCount())
+        assertEquals("cosplay", snapshot.homeSectionAt(0)?.key)
+    }
+
+    @Test
+    fun avSiteDoesNotRequestAnimeTrailers() = runTest {
+        var requested = false
+        val feature = HomeFeature(
+            repository = FakeHomeRepository(homePage(null, null)),
+            siteDomain = "www.javchu.com",
+            searchRepository = object : SearchRepository {
+                override suspend fun search(params: SearchParams, page: Int): PageResult<HanimeInfo> {
+                    requested = true
+                    return PageResult(emptyList(), page, hasNext = false)
+                }
+            },
+        )
+
+        feature.loadHome()
+        assertEquals(false, requested)
     }
 
     private class FakeHomeRepository(

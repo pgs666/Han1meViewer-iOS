@@ -285,6 +285,8 @@ extension SearchFilterState {
             state.genre = catalog.genres.firstSearchKey("MMD")
         case "cosplay":
             state.genre = catalog.genres.firstSearchKey("Cosplay")
+        case "newAnimeTrailer":
+            state.genre = catalog.genres.firstSearchKey("新番預告")
         default:
             break
         }

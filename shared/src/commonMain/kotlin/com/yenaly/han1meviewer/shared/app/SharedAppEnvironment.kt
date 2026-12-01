@@ -120,6 +120,7 @@ class SharedAppEnvironment(
             sessionStore = sessionStore,
             onSessionCleared = ::clearCachedCurrentUserId,
             siteDomain = siteDomain,
+            searchRepository = searchRepository,
         )
     }
 

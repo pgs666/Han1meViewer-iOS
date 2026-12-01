@@ -73,43 +73,22 @@ class KsoupHtmlParserTest {
     }
 
     @Test
-    fun parsesNewAnimeTrailerAsSimplifiedUnitsAtIndex12() {
-        // Build 13 rows (0..12). Row 12 holds simplified trailer anchors
-        // (a > img + div.home-rows-videos-title), matching Android's index-12
-        // trailer parse for the non-AV layout.
-        val rowHtml = (0..12).joinToString(separator = "\n") { index ->
-            if (index == 12) {
-                """
-                <div>
-                  <a href="/watch?v=7777"><img src="/t.jpg"><div class="home-rows-videos-title">Trailer A</div></a>
-                  <a href="/watch?v=7778"><img src="/t2.jpg"><div class="home-rows-videos-title">Trailer B</div></a>
-                </div>
-                """.trimIndent()
-            } else {
-                """
-                <div>
-                  <div class="horizontal-card">
-                    <a href="/watch?v=${1000 + index}"></a>
-                    <img src="/covers/$index.jpg">
-                    <div class="title">Video $index</div>
-                  </div>
-                </div>
-                """.trimIndent()
-            }
-        }
+    fun doesNotTreatCosplayRowAsTrailerFeed() {
         val html = """
-            <html><body>
-              <a id="user-modal-trigger" href="/user/42"></a>
-              <div id="home-rows-wrapper">$rowHtml</div>
-            </body></html>
+            <div id="home-rows-wrapper">
+              ${"<div></div>".repeat(12)}
+              <div><div class="horizontal-card">
+                <a href="/watch?v=7777"><img src="/cosplay.jpg">
+                  <div class="home-rows-videos-title">Cosplay video</div>
+                </a>
+                <div class="title">Cosplay video</div>
+              </div></div>
+            </div>
         """.trimIndent()
+        val sections = parser.parseHome(html).sections
 
-        val home = parser.parseHome(html)
-        val trailer = home.sections.firstOrNull { it.key == "newAnimeTrailer" }
-
-        assertNotNull(trailer)
-        assertEquals(listOf("7777", "7778"), trailer.items.map { it.videoCode })
-        assertEquals(HanimeItemType.Simplified, trailer.items.first().itemType)
+        assertEquals(listOf("cosplay"), sections.map { it.key })
+        assertEquals("7777", sections.single().items.single().videoCode)
     }
 
     @Test

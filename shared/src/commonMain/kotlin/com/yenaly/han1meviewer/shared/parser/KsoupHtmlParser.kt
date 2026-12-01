@@ -40,11 +40,6 @@ class KsoupHtmlParser internal constructor(
     constructor(baseUrl: String = DEFAULT_BASE_URI) : this(baseUrl, { false })
 
     private val baseUri = baseUrl.trim().trimEnd('/').ifBlank { DEFAULT_BASE_URI }
-    private val isAvSite = baseUri
-        .substringAfter("://", baseUri)
-        .substringBefore('/')
-        .substringBefore(':')
-        .equals(AV_SITE_HOST, ignoreCase = true)
 
     /** Safe bridge used by the iOS custom-mirror connection test. */
     fun validateHome(html: String): String? = runCatching {
@@ -88,25 +83,6 @@ class KsoupHtmlParser internal constructor(
         val sections = HOME_SECTION_MAPPINGS.mapNotNull { (index, key) ->
             val items = rows.getOrNull(index).toHanimeInfoList()
             if (items.isEmpty()) null else HomeSection(key = key, title = key, items = items)
-        }.toMutableList()
-
-        // Only the anime layout contains the trailer rail. On javchu row 13
-        // is "watching now"; treating it as a trailer duplicates that row
-        // under the misleading "new anime trailer" title.
-        val trailerItems = if (isAvSite) {
-            emptyList()
-        } else {
-            rows.getOrNull(NEW_ANIME_TRAILER_INDEX)
-                ?.select("a")
-                ?.mapNotNull { it.toSimplifiedHanimeInfo() }
-                .orEmpty()
-        }
-        if (trailerItems.isNotEmpty()) {
-            sections += HomeSection(
-                key = "newAnimeTrailer",
-                title = "newAnimeTrailer",
-                items = trailerItems,
-            )
         }
 
         return HomePage(
@@ -125,13 +101,11 @@ class KsoupHtmlParser internal constructor(
         page: Int,
     ): PageResult<HanimeInfo> {
         val body = parseHtml(html).body()
-        val normalContainer = body.selectFirst(".content-padding-new")
-        val simplifiedContainer = body.selectFirst(".home-rows-videos-wrapper")
-        val items = when {
-            normalContainer != null -> normalContainer.toHanimeInfoList()
-            simplifiedContainer != null -> simplifiedContainer.children()
-                .mapNotNull { it.toSimplifiedHanimeInfo() }
-            else -> emptyList()
+        val normalItems = body.selectFirst(".content-padding-new").toHanimeInfoList()
+        val items = normalItems.ifEmpty {
+            body.selectFirst(".home-rows-videos-wrapper")?.children()
+                ?.mapNotNull { it.toSimplifiedHanimeInfo() }
+                .orEmpty()
         }
         return PageResult(
             items = items,
@@ -590,6 +564,8 @@ class KsoupHtmlParser internal constructor(
             videoCode = videoCode,
             coverUrl = coverUrl,
             detailUrl = detailUrl,
+            uploadTime = selectFirst("div.video-card-inner > div.hidden-xs")
+                ?.text()?.trim()?.takeIf { it.isNotBlank() },
             itemType = HanimeItemType.Simplified,
         )
     }
@@ -731,7 +707,6 @@ class KsoupHtmlParser internal constructor(
         val USER_ID_REGEX = Regex("""/user/(\d+)""")
         val VIDEO_SOURCE_REGEX = Regex("""const source = ["'`](.+?)["'`]""")
         const val DEFAULT_BASE_URI = "https://hanime1.me"
-        const val AV_SITE_HOST = "javchu.com"
         val VIEW_AND_UPLOAD_TIME_REGEX = Regex("""(?:觀看次數|观看次数|Views?)[:：]\s*(.+?)(?:次|views?)?\s+(\d{4}-\d{2}-\d{2})""", RegexOption.IGNORE_CASE)
         val COMMENT_COUNT_REGEX = Regex("""\d+""")
         val HOME_SECTION_MAPPINGS = listOf(
@@ -748,11 +723,6 @@ class KsoupHtmlParser internal constructor(
             12 to "cosplay",
             13 to "watchingNow",
         )
-
-        // Non-AV layout: the trailer rail reuses cosplay's row index. See
-        // Parser.homePageVer2 (Android). Kept separate from the generic
-        // mappings because it parses as simplified units.
-        const val NEW_ANIME_TRAILER_INDEX = 12
     }
 
     override fun extractCsrfToken(html: String): String? {

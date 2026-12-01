@@ -3,8 +3,13 @@ package com.yenaly.han1meviewer.shared.home
 import com.yenaly.han1meviewer.shared.auth.LoginSessionMarker.hasConfirmedLogin
 import com.yenaly.han1meviewer.shared.model.DomainError
 import com.yenaly.han1meviewer.shared.model.DomainException
+import com.yenaly.han1meviewer.shared.model.HomeSection
+import com.yenaly.han1meviewer.shared.model.SearchParams
 import com.yenaly.han1meviewer.shared.repository.HomeRepository
+import com.yenaly.han1meviewer.shared.repository.SearchRepository
 import com.yenaly.han1meviewer.shared.session.SessionStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 
 class HomeFeature(
@@ -12,6 +17,7 @@ class HomeFeature(
     private val sessionStore: SessionStore? = null,
     private val onSessionCleared: () -> Unit = {},
     private val siteDomain: String = "hanime1.me",
+    private val searchRepository: SearchRepository? = null,
 ) {
     @Throws(Exception::class)
     suspend fun loadHome(): HomeFeedSnapshot {
@@ -24,7 +30,8 @@ class HomeFeature(
             onSessionCleared()
             throw DomainException(DomainError.Auth("Login session expired. Please sign in again."))
         }
-        val sections = homePage.sections.mapNotNull { section ->
+        val feedSections = homePage.sections + listOfNotNull(loadTrailerSection())
+        val sections = feedSections.mapNotNull { section ->
             val videos = section.items.map { item ->
                 HomeVideoSnapshot(
                     videoCode = item.videoCode,
@@ -61,8 +68,33 @@ class HomeFeature(
         )
     }
 
+    private suspend fun loadTrailerSection(): HomeSection? {
+        val repository = searchRepository ?: return null
+        if (siteDomain.equals("javchu.com", ignoreCase = true) ||
+            siteDomain.endsWith(".javchu.com", ignoreCase = true)
+        ) return null
+
+        // The website moved trailers out of the homepage HTML. Use the same
+        // search category as the More screen rather than guessing by row index.
+        val items = try {
+            withTimeoutOrNull(TRAILER_LOAD_TIMEOUT_MILLIS) {
+                repository.search(SearchParams(keyword = "", genre = TRAILER_GENRE), page = 1)
+                    .items.distinctBy { it.videoCode }
+            } ?: return null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // A missing/unavailable trailer feed must not take down the homepage.
+            return null
+        }
+        return items.takeIf { it.isNotEmpty() }?.let { HomeSection(TRAILER_SECTION, TRAILER_SECTION, it) }
+    }
+
     private companion object {
         const val MAX_SECTION_VIDEOS = 12
+        const val TRAILER_SECTION = "newAnimeTrailer"
+        const val TRAILER_GENRE = "新番預告"
+        const val TRAILER_LOAD_TIMEOUT_MILLIS = 5_000L
     }
 }
 
