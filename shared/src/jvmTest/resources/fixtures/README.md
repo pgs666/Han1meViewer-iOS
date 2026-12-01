@@ -35,5 +35,5 @@ fixture that proves the loader path works.
 ## Why JVM-only
 
 Kotlin/Native test runs have no classpath resource loading, so fixtures
-are validated on the `:shared:jvmTest` CI job. The iOS `actual` loader
+are validated by running `./gradlew :shared:jvmTest` on demand. The iOS `actual` loader
 returns null and the tests skip.

@@ -40,10 +40,11 @@
 
 GitHub Actions 工作流位于 `.github/workflows/`：
 
-- **`ios-app-build.yml`**：每次 push / PR 触发
-  - `:shared:jvmTest` 跑 KMP 共享层单元测试
+- **`ios-app-build.yml`**：推送 `main` / `feature/ios-kmp-mvp`、PR 或手动触发
   - `xcodebuild` 构建 Debug 配置的未签名 IPA（artifact 90 天可下载）
 - **`release.yml`**：推 `v*` tag 或手动触发
   - 构建 Release 配置的未签名 IPA
   - 打包对应 commit 的源码归档（满足 GPL-3.0 §6 要求）
   - 创建 GitHub Release 并附 IPA + 源码 + LICENSE
+
+Debug 和 Release 打包都不再自动跑 JVM 测试或 iPad 包配置检查。改动共享逻辑后可按需运行 `./gradlew :shared:jvmTest`；排查 iPad 显示问题时，可对解压后的 App 运行 `python3 scripts/check_ipad_bundle.py Payload/Han1meViewer.app`。

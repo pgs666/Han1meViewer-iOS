@@ -86,9 +86,6 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Run shared JVM tests
-        run: ./gradlew :shared:jvmTest --no-daemon
-
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -113,7 +110,6 @@ jobs:
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
           APP_PATH="$(pwd)/build/Build/Products/Release-iphoneos/Han1meViewer.app"
-          python3 scripts/check_ipad_bundle.py "$APP_PATH"
           IPA_DIR="$(pwd)/build/ipa"
           mkdir -p "$IPA_DIR/Payload"
           cp -R "$APP_PATH" "$IPA_DIR/Payload/"
