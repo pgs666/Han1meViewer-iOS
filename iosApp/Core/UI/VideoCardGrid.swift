@@ -51,9 +51,15 @@ struct VideoCardGrid<Content: View>: View {
 
         let spacing: CGFloat = 12
         let minimumCardWidth: CGFloat = 112
-        let fittingCount = (1...requested).reversed().first {
-            CGFloat($0) * minimumCardWidth + CGFloat($0 - 1) * spacing <= availableWidth
-        } ?? 1
-        return Array(repeating: GridItem(.flexible(minimum: 0), spacing: spacing), count: fittingCount)
+        let columnStride: CGFloat = minimumCardWidth + spacing
+        let widthWithTrailingSpacing: CGFloat = availableWidth + spacing
+        var fittingCount = requested
+        while fittingCount > 1 {
+            let requiredWidth: CGFloat = CGFloat(fittingCount) * columnStride
+            if requiredWidth <= widthWithTrailingSpacing { break }
+            fittingCount -= 1
+        }
+        let column = GridItem(.flexible(minimum: 0), spacing: spacing)
+        return Array(repeating: column, count: fittingCount)
     }
 }
