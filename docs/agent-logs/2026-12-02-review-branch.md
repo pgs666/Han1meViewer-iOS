@@ -9,3 +9,5 @@ English: Create a branch, use subagents to fix the issues from the review, and c
 ## Changes and verification
 
 Five isolated workers implemented download installation, host-scoped sessions, pagination and challenge cancellation, release tag validation, and UI fixes. Integration covered remaining diagnostic call sites and sharing guidance. Manual workflow dispatch can exercise the Swift file-install and pagination regression suites on the macOS runner. Local verification covered shared JVM tests and release tag validation against a temporary Git repository. Integration resolved line-ending differences in the worker snapshots. The settings transition, VoiceOver controls and resized iPad layouts need visual acceptance on a device.
+
+The first macOS download regression run reported a zero-byte resource after the fixture replaced an empty temporary file with valid data at the same URL. File-size validation now reads current filesystem attributes, avoiding Foundation URL resource-value caching.

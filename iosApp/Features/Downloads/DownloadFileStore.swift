@@ -33,7 +33,8 @@ enum DownloadFileStore {
               mime != "application/xml", !mime.hasSuffix("+xml") else {
             throw URLError(.cannotDecodeContentData)
         }
-        let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
         guard size > 0 else { throw URLError(.zeroByteResource) }
 
         // Stage on the destination volume. POSIX rename atomically installs
