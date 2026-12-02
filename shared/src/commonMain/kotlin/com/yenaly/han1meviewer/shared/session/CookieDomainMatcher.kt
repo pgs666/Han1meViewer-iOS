@@ -7,7 +7,7 @@ internal fun SessionCookie.matchesDomain(requestDomain: String): Boolean {
     val normalizedCookieDomain = domain.normalizedCookieDomain()
     return normalizedCookieDomain.isNotEmpty() &&
         (normalizedRequestDomain == normalizedCookieDomain ||
-            normalizedRequestDomain.endsWith(".$normalizedCookieDomain"))
+            (domain.startsWith(".") && normalizedRequestDomain.endsWith(".$normalizedCookieDomain")))
 }
 
 private fun String.normalizedCookieDomain(): String = trim().removePrefix(".").lowercase()

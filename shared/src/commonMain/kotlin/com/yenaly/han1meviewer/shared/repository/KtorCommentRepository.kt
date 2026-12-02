@@ -6,13 +6,13 @@ import com.yenaly.han1meviewer.shared.model.DomainError
 import com.yenaly.han1meviewer.shared.model.DomainException
 import com.yenaly.han1meviewer.shared.model.VideoComment
 import com.yenaly.han1meviewer.shared.model.VideoComments
+import com.yenaly.han1meviewer.shared.network.AnonymousMirror
 import com.yenaly.han1meviewer.shared.network.createHan1meHttpClient
 import com.yenaly.han1meviewer.shared.parser.KsoupHtmlParser
 import com.yenaly.han1meviewer.shared.parser.HtmlParser
 import com.yenaly.han1meviewer.shared.session.KtorCookieBridge
 import com.yenaly.han1meviewer.shared.session.SessionStore
 import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -30,8 +30,8 @@ class KtorCommentRepository(
     private val parser: HtmlParser = KsoupHtmlParser(baseUrl),
     private val videoLanguageProvider: () -> String = { "zht" },
 ) : CommentRepository {
-    private val cookieBridge = KtorCookieBridge(sessionStore, baseUrl, videoLanguageProvider)
-    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies, isAlreadyLogin = cookieBridge::hasConfirmedLogin)
+    private val cookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
+    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies)
 
     override suspend fun getComments(type: CommentTargetType, code: String): VideoComments {
         val response = client.get("$baseUrl/loadComment") {
@@ -42,10 +42,13 @@ class KtorCommentRepository(
             parameter("id", code)
             cookieBridge.applyStoredCookies(this)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to load comments.")
         val body = response.bodyAsText()
-        return withContext(Dispatchers.Default) { parser.parseComments(body) }
+        val page = withContext(Dispatchers.Default) { parser.parseComments(body) }
+        return if (response.call.request.attributes.contains(AnonymousMirror)) {
+            page.copy(currentUserId = null, csrfToken = null)
+        } else page
     }
 
     override suspend fun getCommentReplies(commentId: String): VideoComments {
@@ -56,10 +59,13 @@ class KtorCommentRepository(
             parameter("id", commentId)
             cookieBridge.applyStoredCookies(this)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to load replies.")
         val body = response.bodyAsText()
-        return withContext(Dispatchers.Default) { parser.parseCommentReplies(body) }
+        val page = withContext(Dispatchers.Default) { parser.parseCommentReplies(body) }
+        return if (response.call.request.attributes.contains(AnonymousMirror)) {
+            page.copy(currentUserId = null, csrfToken = null)
+        } else page
     }
 
     override suspend fun postComment(
@@ -72,8 +78,8 @@ class KtorCommentRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/createComment",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -87,7 +93,6 @@ class KtorCommentRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -96,7 +101,7 @@ class KtorCommentRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, "$baseUrl/watch?v=$targetId") },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to post comment.")
     }
 
@@ -108,8 +113,8 @@ class KtorCommentRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/replyComment",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -119,7 +124,6 @@ class KtorCommentRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -128,7 +132,7 @@ class KtorCommentRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, baseUrl) },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to post reply.")
     }
 
@@ -141,8 +145,8 @@ class KtorCommentRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/commentLike",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -158,7 +162,6 @@ class KtorCommentRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -167,7 +170,7 @@ class KtorCommentRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, baseUrl) },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to update comment reaction.")
     }
 
@@ -184,8 +187,8 @@ class KtorCommentRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/user/$currentUserId/report",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -197,7 +200,6 @@ class KtorCommentRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -206,7 +208,7 @@ class KtorCommentRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, baseUrl) },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to report comment.")
     }
 }

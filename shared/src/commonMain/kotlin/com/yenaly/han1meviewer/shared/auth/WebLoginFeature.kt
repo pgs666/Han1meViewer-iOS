@@ -118,7 +118,7 @@ class WebLoginFeature(
     }
 
     private suspend fun verifyCurrentSession(): AuthSnapshot {
-        val homePage = homeRepository.getHomePage()
+        val homePage = homeRepository.getHomePage(requireSession = true)
         val isLoggedIn = !homePage.userId.isNullOrBlank()
         return AuthSnapshot(
             isLoggedIn = isLoggedIn,

@@ -14,16 +14,58 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.client.statement.bodyAsText
-import io.ktor.client.plugins.observer.ResponseObserver
+import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.plugins.api.SendingRequest
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.http.Url
+import io.ktor.util.AttributeKey
+import kotlinx.coroutines.CancellationException
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
+internal val ConfirmedLogin = AttributeKey<Boolean>("ConfirmedLogin")
+internal val AllowAnonymousFallback = AttributeKey<Boolean>("AllowAnonymousFallback")
+internal val CookiesSavedByClient = AttributeKey<Unit>("CookiesSavedByClient")
+internal val AnonymousMirror = AttributeKey<Unit>("AnonymousMirror")
+private val RequestOrigin = AttributeKey<Url>("SiteRequestOrigin")
+
+private val SiteOriginGuard = createClientPlugin("SiteOriginGuard") {
+    onRequest { request, _ ->
+        request.attributes.put(RequestOrigin, request.url.build())
+        request.attributes.put(AllowAnonymousFallback, request.canUseAnonymousFallback())
+    }
+    onResponse { response ->
+        // Ktor resolves a retry's redirects against the original request builder, which
+        // can replay the primary session on a path supplied by an anonymous mirror.
+        if (response.call.request.attributes.contains(AnonymousMirror) &&
+            response.status.value in 300..399 && response.headers.contains(HttpHeaders.Location)
+        ) {
+            throw DomainException(DomainError.Network("Backup site redirected this request."))
+        }
+    }
+    on(SendingRequest) { request, _ ->
+        val expected = request.attributes[RequestOrigin]
+        val actual = request.url.build()
+        if (expected.host != actual.host || expected.protocol != actual.protocol || expected.port != actual.port) {
+            throw DomainException(DomainError.Network("Cross-origin redirect blocked."))
+        }
+    }
+}
+
+private fun HttpRequestBuilder.canUseAnonymousFallback(): Boolean {
+    if (method != HttpMethod.Get && method != HttpMethod.Head) return false
+    if (url.host !in HanimeNetworkDefaults.BACKUP_HOSTNAMES) return false
+    if (headers.contains(HttpHeaders.Authorization) || headers.contains("X-CSRF-TOKEN") ||
+        headers.contains("X-XSRF-TOKEN") || url.user != null || url.password != null
+    ) return false
+    return attributes.getOrNull(AllowAnonymousFallback) ?: !headers.contains(HttpHeaders.Cookie)
+}
+
 internal fun createHan1meHttpClient(
     saveCookies: (suspend (io.ktor.client.statement.HttpResponse) -> Unit)? = null,
-    isAlreadyLogin: (suspend () -> Boolean)? = null,
     engine: HttpClientEngine? = null,
 ): HttpClient {
     val config: HttpClientConfig<*>.() -> Unit = {
@@ -35,10 +77,11 @@ internal fun createHan1meHttpClient(
                 }
             )
         }
+        install(SiteOriginGuard)
         if (saveCookies != null) {
-            install(ResponseObserver) {
+            install(createClientPlugin("SiteResponseCookies") {
                 onResponse { response -> saveCookies(response) }
-            }
+            })
         }
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
@@ -51,8 +94,13 @@ internal fun createHan1meHttpClient(
             // Cloudflare-blocked or unreachable. POST mutations are never
             // rotated cross-domain — CSRF token / session cookies are bound
             // to the domain the page was loaded from.
+            retryIf { request, response ->
+                request.attributes.getOrNull(AllowAnonymousFallback) == true &&
+                    (response.status.value >= 500 ||
+                        (response.status == HttpStatusCode.Forbidden && response.headers.hasCloudflareMitigationHeader()))
+            }
             retryOnExceptionIf(maxRetries = HanimeNetworkDefaults.BACKUP_HOSTNAMES.size - 1) { request, cause ->
-                if (request.method !in setOf(HttpMethod.Get, HttpMethod.Head)) return@retryOnExceptionIf false
+                if (!request.canUseAnonymousFallback() || cause is CancellationException) return@retryOnExceptionIf false
                 when (cause) {
                     is DomainException -> cause.error is DomainError.CloudflareBlocked ||
                         cause.error is DomainError.IpBlocked
@@ -60,12 +108,11 @@ internal fun createHan1meHttpClient(
                 }
             }
             modifyRequest { request ->
-                val host = request.url.host
-                if (host in HanimeNetworkDefaults.BACKUP_HOSTNAMES &&
-                    request.method in setOf(HttpMethod.Get, HttpMethod.Head)
-                ) {
-                    HanimeNetworkDefaults.BACKUP_HOSTNAMES.getOrNull(retryCount)?.let { request.url.host = it }
-                }
+                val backups = HanimeNetworkDefaults.BACKUP_HOSTNAMES.filter { it != request.url.host }
+                request.url.host = backups[retryCount - 1]
+                request.headers.remove(HttpHeaders.Cookie)
+                request.attributes.put(RequestOrigin, request.url.build())
+                request.attributes.put(AnonymousMirror, Unit)
             }
             exponentialDelay()
         }
@@ -89,35 +136,42 @@ internal fun createHan1meHttpClient(
                     )
                 }
                 when (response.status) {
-                    HttpStatusCode.Unauthorized -> throw DomainException(
-                    DomainError.Auth("Login session expired. Please sign in again.")
-                )
-                HttpStatusCode.Forbidden -> throw DomainException(
-                    DomainError.Network("Access denied. This may be an IP or region block.", response.status.value)
-                )
-                HttpStatusCode.NotFound -> {
-                    if (isAlreadyLogin?.invoke() == false) {
-                        throw DomainException(DomainError.Auth("Not logged in. Please sign in first."))
+                    HttpStatusCode.Unauthorized -> {
+                        if (response.call.request.attributes.contains(AnonymousMirror)) {
+                            throw DomainException(DomainError.Network("Backup site requires login.", response.status.value))
+                        }
+                        throw DomainException(DomainError.Auth("Login session expired. Please sign in again."))
                     }
-                    throw DomainException(
-                        DomainError.Network("Requested content was not found.", response.status.value)
+                    HttpStatusCode.Forbidden -> throw DomainException(
+                        DomainError.Network("Access denied. This may be an IP or region block.", response.status.value)
                     )
-                }
-                HttpStatusCode.TooManyRequests -> throw DomainException(
-                    DomainError.Network("Too many requests. Please try again later.", response.status.value)
-                )
-                else -> {
-                    if (response.status.value >= 500) {
+                    HttpStatusCode.NotFound -> {
+                        if (!response.call.request.attributes.contains(AnonymousMirror) &&
+                            response.call.request.attributes.getOrNull(ConfirmedLogin) == false
+                        ) {
+                            throw DomainException(DomainError.Auth("Not logged in. Please sign in first."))
+                        }
                         throw DomainException(
-                            DomainError.Network("Server error. Please try again later.", response.status.value)
+                            DomainError.Network("Requested content was not found.", response.status.value)
                         )
+                    }
+                    HttpStatusCode.TooManyRequests -> throw DomainException(
+                        DomainError.Network("Too many requests. Please try again later.", response.status.value)
+                    )
+                    else -> {
+                        if (response.status.value >= 500) {
+                            throw DomainException(
+                                DomainError.Network("Server error. Please try again later.", response.status.value)
+                            )
+                        }
                     }
                 }
             }
         }
     }
-    }
-    return if (engine != null) HttpClient(engine, config) else HttpClient(config)
+    val client = if (engine != null) HttpClient(engine, config) else HttpClient(config)
+    if (saveCookies != null) client.attributes.put(CookiesSavedByClient, Unit)
+    return client
 }
 
 internal fun Headers.setCookieHeaders(): List<String> = getAll(HttpHeaders.SetCookie).orEmpty()

@@ -67,32 +67,23 @@ final class OnlineWatchHistoryViewModel: PaginatedViewModel<OnlineWatchHistorySc
         }
     }
 
-    override func executeLoad(page: Int32, appendingTo existingSnapshot: OnlineWatchHistoryScreenSnapshot?, generation: Int) async {
-        do {
-            let snapshot: OnlineWatchHistorySnapshot
-            switch sortMode {
-            case .latest:
-                snapshot = try await feature.loadLatest(page: page)
-            case .popular:
-                snapshot = try await feature.loadPopular(page: page)
-            case .oldest:
-                snapshot = try await feature.loadOldest(page: page)
-            }
-
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            if snapshot.authRequired {
-                setFailed(String(localized: "online_history.auth.required"))
-                return
-            }
-
-            let screenSnapshot = OnlineWatchHistoryScreenSnapshot(snapshot, appendingTo: existingSnapshot)
-            applyLoadResult(screenSnapshot)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            applyLoadError(error, appendingTo: existingSnapshot)
+    override func fetchPage(page: Int32, appendingTo existingSnapshot: OnlineWatchHistoryScreenSnapshot?) async throws -> OnlineWatchHistoryScreenSnapshot {
+        let snapshot: OnlineWatchHistorySnapshot
+        switch sortMode {
+        case .latest:
+            snapshot = try await feature.loadLatest(page: page)
+        case .popular:
+            snapshot = try await feature.loadPopular(page: page)
+        case .oldest:
+            snapshot = try await feature.loadOldest(page: page)
         }
+
+        try Task.checkCancellation()
+        if snapshot.authRequired {
+            throw PaginationError.authenticationRequired(String(localized: "online_history.auth.required"))
+        }
+
+        return OnlineWatchHistoryScreenSnapshot(snapshot, appendingTo: existingSnapshot)
     }
 }
 

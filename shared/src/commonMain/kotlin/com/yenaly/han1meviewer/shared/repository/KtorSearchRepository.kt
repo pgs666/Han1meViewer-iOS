@@ -24,8 +24,8 @@ class KtorSearchRepository(
     private val parser: HtmlParser = KsoupHtmlParser(baseUrl),
     private val videoLanguageProvider: () -> String = { "zht" },
 ) : SearchRepository {
-    private val cookieBridge = KtorCookieBridge(sessionStore, baseUrl, videoLanguageProvider)
-    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies, isAlreadyLogin = cookieBridge::hasConfirmedLogin)
+    private val cookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
+    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies)
 
     override suspend fun search(params: SearchParams, page: Int): PageResult<HanimeInfo> {
         val response = client.get("$baseUrl/search") {
@@ -42,7 +42,7 @@ class KtorSearchRepository(
             params.brands.forEach { brand -> parameter("brands[]", brand) }
             cookieBridge.applyStoredCookies(this)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
 
         val body = response.bodyAsText()
         return withContext(Dispatchers.Default) { parser.parseSearch(body, params, page) }
@@ -54,9 +54,9 @@ class KtorSearchRepository(
             header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             parameter("page", page)
             parameter("query", keyword.trim())
-            cookieBridge.applyStoredCookies(this)
+            cookieBridge.applyStoredCookies(this, requireSession = true)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
 
         val body = response.bodyAsText()
         return withContext(Dispatchers.Default) {

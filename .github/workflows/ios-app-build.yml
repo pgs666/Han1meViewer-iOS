@@ -7,6 +7,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      review_tests:
+        description: Run the download and pagination Swift regression suites
+        type: boolean
+        default: false
 
 jobs:
   ios-app:
@@ -92,6 +97,12 @@ jobs:
             echo "| Python | $RUNNER_PYTHON |"
             echo "| Homebrew | $RUNNER_HOMEBREW |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run Swift regression suites
+        if: github.event_name == 'workflow_dispatch' && inputs.review_tests
+        run: |
+          bash tests/review/downloads/run.sh
+          bash tests/review/pagination/run.sh
 
       - name: Set up JDK
         uses: actions/setup-java@v5

@@ -58,7 +58,7 @@ final class KSPlayerPlaybackStateCoordinator: ObservableObject {
         onNaturalSize: (CGSize) -> Void
     ) {
         if state == .error {
-            AppLogger.log("player error state url=\(url.absoluteString) isFile=\(url.isFileURL) state=\(state)")
+            AppLogger.log("player error state isFile=\(url.isFileURL) state=\(state)")
         }
         if stateLogBudget > 0 {
             stateLogBudget -= 1

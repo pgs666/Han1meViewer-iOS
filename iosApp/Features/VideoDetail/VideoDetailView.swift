@@ -165,6 +165,7 @@ struct VideoDetailView: View {
         case .idle, .loading:
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) { backButton }
         case .failed(let message):
             VStack(spacing: 12) {
                 Image(systemName: "wifi.exclamationmark")
@@ -184,6 +185,7 @@ struct VideoDetailView: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) { backButton }
         case .loaded(let snapshot):
             // Bilibili-style iPad layout: an outer HStack with two slots.
             // - Slot 0: a VStack (the "left panel") that hosts player + scroll.
@@ -247,12 +249,17 @@ struct VideoDetailView: View {
         }
     }
 
-    /// Player 高度：
-    /// - 全屏：撑满整个父容器
-    /// - inline：左 panel 宽度的 16:9（不再依赖父容器 height）
+    private var backButton: some View {
+        KSPlayerIconButton(systemImage: "chevron.backward", label: String(localized: "返回")) {
+            dismiss()
+        }
+        .padding(8)
+    }
+
+    // Keep at least a third of a short window available for the pager.
     private func playerHeight(panelWidth: CGFloat, parentHeight: CGFloat) -> CGFloat {
         if isPlayerFullscreen { return parentHeight }
-        return panelWidth * 9 / 16
+        return min(panelWidth * 9 / 16, parentHeight * 2 / 3)
     }
 
     private func playerArea(snapshot: VideoDetailScreenSnapshot) -> some View {

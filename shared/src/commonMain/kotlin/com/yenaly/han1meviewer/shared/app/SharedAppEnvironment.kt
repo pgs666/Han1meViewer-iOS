@@ -11,7 +11,6 @@ import com.yenaly.han1meviewer.shared.history.WatchHistoryStore
 import com.yenaly.han1meviewer.shared.history.OnlineWatchHistoryFeature
 import com.yenaly.han1meviewer.shared.download.DownloadStore
 import com.yenaly.han1meviewer.shared.home.HomeFeature
-import com.yenaly.han1meviewer.shared.auth.LoginSessionMarker.hasConfirmedLogin
 import com.yenaly.han1meviewer.shared.network.createHan1meHttpClient
 import com.yenaly.han1meviewer.shared.parser.KsoupHtmlParser
 import com.yenaly.han1meviewer.shared.repository.HanimeNetworkDefaults
@@ -56,10 +55,9 @@ class SharedAppEnvironment(
     private val downloadStore = DownloadStore(database)
     private val searchHistoryStore = SearchHistoryStore(database)
     private val videoLanguageProvider: () -> String = { preferencesStore.videoLanguage.get() }
-    private val sharedCookieBridge = KtorCookieBridge(sessionStore, baseUrl, videoLanguageProvider)
+    private val sharedCookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
     private val httpClient = createHan1meHttpClient(
         saveCookies = sharedCookieBridge::saveResponseCookies,
-        isAlreadyLogin = { sessionStore.loadCookies().hasConfirmedLogin(siteDomain) }
     )
     private val siteParser = KsoupHtmlParser(baseUrl, preferencesStore.useBackupMediaCdn::get)
     private val homeParser = if (homeUrl == baseUrl) siteParser else {
@@ -212,7 +210,7 @@ class SharedAppEnvironment(
                     return@withLock cache.userId
                 }
             }
-            homeRepository.getHomePage().userId?.takeIf { token === currentUserIdCacheToken.load() }?.also { userId ->
+            homeRepository.getHomePage(requireSession = true).userId?.takeIf { token === currentUserIdCacheToken.load() }?.also { userId ->
                 cachedCurrentUserId.store(CachedCurrentUserId(userId, token))
             }
         }

@@ -83,7 +83,7 @@ iOS automatically records a diagnostic log for every crash; attaching it greatly
 
 ### In-app diagnostic log (recommended)
 
-Besides the system crash log, the app keeps an **action diagnostic log** that records screen navigation and key operations (already redacted — it does **not** contain your account, cookies, tokens, or other sensitive information). It is very helpful for diagnosing non-crash problems (freezes, malfunctions, etc.).
+Besides the system crash log, the app keeps an **action diagnostic log** that records screen navigation and key operations. Review the log for private activity before sharing it. It is very helpful for diagnosing non-crash problems (freezes, malfunctions, etc.).
 
 How to get it (either way):
 

@@ -1,86 +1,69 @@
 import Foundation
 import Han1meShared
 
-/// Provides Swift-native async waiting for Cloudflare challenge resolution.
-/// Works with [CloudflareRetryHandler] in the shared layer.
-enum CloudflareRetryCenter {
-    private static let resolutionNotification = Notification.Name("Han1meViewerCloudflareResolved")
-    private static let failureNotification = Notification.Name("Han1meViewerCloudflareFailed")
-    private static let failureReasonKey = "reason"
+struct CloudflareChallengeFailure: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
 
-    /// Waits for the current CF challenge to be resolved.
-    /// Returns `true` if resolved successfully, `false` if failed.
-    static func waitForResolution() async -> Bool {
-        // Wait for either resolution or failure notification
-        let result = await withUnsafeContinuation { (continuation: UnsafeContinuation<Bool, Never>) in
-            var token1: NSObjectProtocol?
-            var token2: NSObjectProtocol?
-            
-            token1 = NotificationCenter.default.addObserver(
-                forName: resolutionNotification,
-                object: nil,
-                queue: .main
-            ) { _ in
-                if let token = token1 { NotificationCenter.default.removeObserver(token) }
-                if let token = token2 { NotificationCenter.default.removeObserver(token) }
-                continuation.resume(returning: true)
+@MainActor
+enum CloudflareRetryCenter {
+    private static var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    private static func waitForResolution(url: URL) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let needsPresentation = waiters.isEmpty
+                waiters[id] = continuation
+                if needsPresentation {
+                    CloudflareChallengeCenter.requestChallenge(url: url)
+                }
             }
-            
-            token2 = NotificationCenter.default.addObserver(
-                forName: failureNotification,
-                object: nil,
-                queue: .main
-            ) { _ in
-                if let token = token1 { NotificationCenter.default.removeObserver(token) }
-                if let token = token2 { NotificationCenter.default.removeObserver(token) }
-                continuation.resume(returning: false)
+        } onCancel: {
+            Task { @MainActor in
+                waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
             }
         }
-        return result
     }
 
-    /// Called by CloudflareChallengeView when CF challenge is resolved.
     static func signalResolved() {
-        // Signal KMP handler
         CloudflareRetryHandler.shared.signalResolved()
-        // Signal Swift waiters
-        NotificationCenter.default.post(name: resolutionNotification, object: nil)
+        finishWaiters(with: .success(()))
     }
 
-    /// Called when CF challenge fails.
     static func signalFailed(reason: String) {
         CloudflareRetryHandler.shared.signalFailed(reason: reason)
-        NotificationCenter.default.post(
-            name: failureNotification,
-            object: nil,
-            userInfo: [failureReasonKey: reason]
-        )
+        finishWaiters(with: .failure(CloudflareChallengeFailure(reason: reason)))
     }
 
-    /// Wraps a throwing async block with Cloudflare auto-retry.
-    /// If the block throws a Cloudflare error, shows the challenge UI and retries after resolution.
+    private static func finishWaiters(with result: Result<Void, Error>) {
+        let pending = waiters
+        waiters.removeAll()
+        for continuation in pending.values {
+            continuation.resume(with: result)
+        }
+    }
+
     static func retryOnCloudflare<T>(
         challengeURL: URL? = nil,
-        block: @escaping () async throws -> T
+        block: @MainActor () async throws -> T
     ) async throws -> T {
+        try Task.checkCancellation()
         do {
             return try await block()
         } catch {
-            guard DomainErrorCode.isCloudflare(error) else {
-                throw error
-            }
-            
-            // Show CF challenge UI
-            CloudflareChallengeCenter.requestChallenge()
-            
-            // Wait for resolution
-            let resolved = await waitForResolution()
-            guard resolved else {
-                throw error
-            }
-            
-            // Retry
-            return try await block()
+            try Task.checkCancellation()
+            guard DomainErrorCode.isCloudflare(error),
+                  let url = challengeURL ?? URL(string: AppDomain.currentHomeURL) else { throw error }
+            try await waitForResolution(url: url)
         }
+
+        try Task.checkCancellation()
+        return try await block()
     }
 }

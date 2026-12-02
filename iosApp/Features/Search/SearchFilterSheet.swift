@@ -3,9 +3,7 @@ import Han1meShared
 
 struct SearchFilterSheet: View {
     let catalog: SearchOptionCatalog
-    let initialFilters: SearchFilterState
     let onApply: (SearchFilterState) -> Void
-    let onReset: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: SearchFilterState
@@ -15,13 +13,10 @@ struct SearchFilterSheet: View {
     init(
         catalog: SearchOptionCatalog,
         initialFilters: SearchFilterState,
-        onApply: @escaping (SearchFilterState) -> Void,
-        onReset: @escaping () -> Void
+        onApply: @escaping (SearchFilterState) -> Void
     ) {
         self.catalog = catalog
-        self.initialFilters = initialFilters
         self.onApply = onApply
-        self.onReset = onReset
         _draft = State(initialValue: initialFilters)
         _selectedTagSectionID = State(initialValue: catalog.tagSections.first?.id)
         _isBrandSectionExpanded = State(initialValue: !initialFilters.brands.isEmpty)
@@ -58,7 +53,6 @@ struct SearchFilterSheet: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("重置") {
                         draft.reset()
-                        onReset()
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {

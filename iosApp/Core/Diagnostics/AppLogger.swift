@@ -8,11 +8,11 @@ import SwiftUI
 /// grab it and attach it to a GitHub issue.
 ///
 /// Privacy:
-/// - Disabled-able from Settings (diagnostic_logging_enabled).
+/// - Logging can be disabled in Settings (diagnostic_logging_enabled).
 /// - Only call sites we control feed it, and every line passes through a
 ///   redactor that masks anything that looks like an email, a cookie /
 ///   token (long hex/base64 runs), or an Authorization/Cookie header
-///   value, so secrets and PII don't leak into the file.
+///   value. Avoid logging private input and URLs at the call site.
 /// - Everything stays on the device; it's never uploaded automatically.
 /// - Auto-pruned: the current file is size-capped and rolls once; old
 ///   roll files beyond a small count, and any file older than the

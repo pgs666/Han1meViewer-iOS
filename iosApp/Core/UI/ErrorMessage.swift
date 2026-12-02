@@ -2,6 +2,7 @@ import Foundation
 
 enum ErrorMessage {
     static func userFriendly(_ error: Error) -> String {
+        if let challenge = error as? CloudflareChallengeFailure { return challenge.reason }
         // Prefer the stable code token the KMP DomainException carries; it's
         // immune to translatable-text changes. `display` strips the token.
         let display = DomainErrorCode.displayMessage(of: error)

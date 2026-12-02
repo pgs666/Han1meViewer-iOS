@@ -157,7 +157,7 @@ class HomeFeatureTest {
     private class FakeHomeRepository(
         private val homePage: HomePage,
     ) : HomeRepository {
-        override suspend fun getHomePage(): HomePage = homePage
+        override suspend fun getHomePage(requireSession: Boolean): HomePage = homePage
     }
 
     private companion object {

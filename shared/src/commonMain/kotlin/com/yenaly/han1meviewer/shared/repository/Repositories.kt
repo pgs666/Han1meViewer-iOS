@@ -16,7 +16,7 @@ import com.yenaly.han1meviewer.shared.model.VideoComment
 import com.yenaly.han1meviewer.shared.model.VideoComments
 
 interface HomeRepository {
-    suspend fun getHomePage(): HomePage
+    suspend fun getHomePage(requireSession: Boolean = false): HomePage
 }
 
 interface SearchRepository {

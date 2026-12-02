@@ -8,10 +8,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
 object SetCookieParser {
-    fun parseAll(headers: List<String>, fallbackDomain: String): List<SessionCookie> {
+    fun parseAll(headers: List<String>, fallbackDomain: String, defaultPath: String = "/"): List<SessionCookie> {
         return headers
             .flatMap { it.splitCombinedSetCookies() }
-            .mapNotNull { header -> parse(header, fallbackDomain) }
+            .mapNotNull { header -> parse(header, fallbackDomain, defaultPath) }
     }
 
     /**
@@ -33,7 +33,7 @@ object SetCookieParser {
             .filter { it.isNotEmpty() }
     }
 
-    fun parse(header: String, fallbackDomain: String): SessionCookie? {
+    fun parse(header: String, fallbackDomain: String, defaultPath: String = "/"): SessionCookie? {
         val parts = header.split(";").map { it.trim() }.filter { it.isNotEmpty() }
         val nameValue = parts.firstOrNull() ?: return null
         val separator = nameValue.indexOf('=')
@@ -52,7 +52,7 @@ object SetCookieParser {
             name = nameValue.substring(0, separator),
             value = nameValue.substring(separator + 1),
             domain = attributes["domain"] ?: fallbackDomain,
-            path = attributes["path"] ?: "/",
+            path = attributes["path"]?.takeIf { it.startsWith("/") } ?: defaultPath,
             expiresAtEpochMillis = expirationMillis(attributes),
             secure = attributes.containsKey("secure"),
             httpOnly = attributes.containsKey("httponly"),

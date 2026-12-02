@@ -77,7 +77,8 @@ struct SettingsView: View {
             crashReportSection
         }
         .navigationTitle("设置")
-        .hidesTabBarOnAppear()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .confirmationDialog(
             activeConfirmation?.title ?? "",
             isPresented: confirmationBinding,
@@ -478,7 +479,7 @@ struct SettingsView: View {
         } header: {
             Text("诊断日志")
         } footer: {
-            Text("记录页面跳转与关键操作（已自动脱敏，不含账号、Cookie 等敏感信息），日志按大小滚动并自动清理。日志文件也可在「文件」App → 我的 iPhone/iPad → Han1meViewer → Logs 中找到，遇到问题时可导出并附到 GitHub issue。")
+            Text("记录页面跳转与关键操作，分享前请检查日志中的使用记录，日志按大小滚动并自动清理。日志文件也可在「文件」App → 我的 iPhone/iPad → Han1meViewer → Logs 中找到，遇到问题时可导出并附到 GitHub issue。")
         }
     }
 
@@ -658,7 +659,7 @@ private struct CustomMirrorView: View {
         }
         .navigationTitle("自定义镜像站")
         .navigationBarTitleDisplayMode(.inline)
-        .hidesTabBarOnAppear()
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func save() {

@@ -21,8 +21,9 @@ class HomeFeature(
 ) {
     @Throws(Exception::class)
     suspend fun loadHome(): HomeFeedSnapshot {
-        val homePage = repository.getHomePage()
-        if (sessionStore?.loadCookies()?.hasConfirmedLogin(siteDomain) == true &&
+        val confirmed = sessionStore?.loadCookies()?.hasConfirmedLogin(siteDomain) == true
+        val homePage = repository.getHomePage(requireSession = confirmed)
+        if (confirmed &&
             homePage.userId.isNullOrBlank() &&
             homePage.username.isNullOrBlank()
         ) {

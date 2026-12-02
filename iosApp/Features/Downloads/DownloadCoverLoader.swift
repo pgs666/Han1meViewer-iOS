@@ -49,7 +49,7 @@ final class DownloadCoverLoader {
             } catch is CancellationError {
                 return
             } catch {
-                AppLogger.log("download cover failed v=\(item.videoCode) q=\(item.quality): \(ErrorMessage.userFriendly(error))")
+                AppLogger.log("download cover failed v=\(item.videoCode) q=\(item.quality): errorCode=\((error as NSError).code)")
             }
         }
     }

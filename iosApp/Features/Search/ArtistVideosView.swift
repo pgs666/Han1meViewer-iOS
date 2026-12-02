@@ -61,7 +61,7 @@ struct ArtistVideosView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .hidesTabBarOnAppear()
-            .logScreen("VideoGrid \(title)")
+            .logScreen("VideoGrid")
             .onAppear {
                 guard !didStartLoading else { return }
                 didStartLoading = true

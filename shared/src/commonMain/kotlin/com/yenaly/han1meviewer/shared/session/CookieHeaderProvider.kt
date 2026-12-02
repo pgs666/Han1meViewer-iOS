@@ -1,5 +1,6 @@
 package com.yenaly.han1meviewer.shared.session
 
+import com.yenaly.han1meviewer.shared.auth.LoginSessionMarker
 import com.yenaly.han1meviewer.shared.model.SessionCookie
 import com.yenaly.han1meviewer.shared.util.currentEpochMillis
 
@@ -12,18 +13,28 @@ class CookieHeaderProvider(
         isSecureTransport: Boolean = true,
         videoLanguage: String = "zht",
     ): String? {
+        return buildCookieHeader(sessionStore.loadCookies(), domain, requestPath, isSecureTransport, videoLanguage)
+    }
+
+    internal fun buildCookieHeader(
+        cookies: List<SessionCookie>,
+        domain: String,
+        requestPath: String,
+        isSecureTransport: Boolean,
+        videoLanguage: String,
+    ): String? {
         val now = currentEpochMillis()
-        val storedCookies = sessionStore.loadCookies()
-            .filter { cookie -> cookie.matchesDomain(domain) }
+        val storedCookies = cookies
+            .filter { cookie -> cookie.name != LoginSessionMarker.cookieName && cookie.matchesDomain(domain) }
             .filter { cookie -> cookie.matchesPath(requestPath) }
             .filter { cookie -> cookie.expiresAtEpochMillis == null || cookie.expiresAtEpochMillis > now }
             .filter { cookie -> !cookie.secure || isSecureTransport }
         val prefCookies = preferencesCookies(domain, videoLanguage)
             .filter { pref -> storedCookies.none { it.name == pref.name } }
-        val cookies = storedCookies + prefCookies
+        val selectedCookies = storedCookies + prefCookies
 
-        if (cookies.isEmpty()) return null
-        return cookies
+        if (selectedCookies.isEmpty()) return null
+        return selectedCookies
             .sortedWith(compareByDescending<SessionCookie> { cookie -> cookie.path.length }
                 .thenByDescending { cookie -> cookie.name }
                 .thenByDescending { cookie -> cookie.domain.removePrefix(".") == domain.removePrefix(".") }

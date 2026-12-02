@@ -197,7 +197,7 @@ class WebLoginFeatureTest {
     ) : HomeRepository {
         var error: Exception? = null
 
-        override suspend fun getHomePage(): HomePage {
+        override suspend fun getHomePage(requireSession: Boolean): HomePage {
             error?.let { throw it }
             return homePage
         }

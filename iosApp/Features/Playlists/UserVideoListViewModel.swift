@@ -57,22 +57,13 @@ final class UserVideoListViewModel: PaginatedViewModel<UserVideoListScreenSnapsh
         }
     }
 
-    override func executeLoad(page: Int32, appendingTo existingSnapshot: UserVideoListScreenSnapshot?, generation: Int) async {
-        do {
-            let snapshot = try await loadPage(page)
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            if snapshot.authRequired {
-                setFailed(String(localized: "user_list.auth.required"))
-                return
-            }
-            let screenSnapshot = UserVideoListScreenSnapshot(snapshot, appendingTo: existingSnapshot)
-            applyLoadResult(screenSnapshot)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            applyLoadError(error, appendingTo: existingSnapshot)
+    override func fetchPage(page: Int32, appendingTo existingSnapshot: UserVideoListScreenSnapshot?) async throws -> UserVideoListScreenSnapshot {
+        let snapshot = try await loadPage(page)
+        try Task.checkCancellation()
+        if snapshot.authRequired {
+            throw PaginationError.authenticationRequired(String(localized: "user_list.auth.required"))
         }
+        return UserVideoListScreenSnapshot(snapshot, appendingTo: existingSnapshot)
     }
 }
 

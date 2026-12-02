@@ -10,6 +10,7 @@ struct CloudflareChallengePresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: CloudflareChallengeCenter.requestNotification)) { notification in
+                guard challengeRequest == nil else { return }
                 if let url = notification.userInfo?[CloudflareChallengeCenter.urlKey] as? URL {
                     challengeRequest = CloudflareChallengeRequest(url: url)
                 } else if let fallbackURL = URL(string: AppDomain.currentHomeURL) {
@@ -45,6 +46,7 @@ private struct CloudflareChallengeView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var status: ChallengeStatus = .loading
+    @State private var didFinish = false
 
     var body: some View {
         CompatibleNavigationStack {
@@ -56,7 +58,8 @@ private struct CloudflareChallengeView: View {
                     cloudflareFeature: cloudflareFeature,
                     status: $status,
                     onResolved: {
-                        // Signal the shared layer that the challenge is resolved
+                        guard !didFinish else { return }
+                        didFinish = true
                         CloudflareRetryCenter.signalResolved()
                         onResolved()
                         dismiss()
@@ -68,17 +71,25 @@ private struct CloudflareChallengeView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") {
-                        if status != .resolved {
-                            CloudflareRetryCenter.signalFailed(
-                                reason: String(localized: "Cloudflare 验证已取消")
-                            )
-                            onCancelled()
-                        }
+                        cancelChallenge()
                         dismiss()
                     }
                 }
             }
         }
+        .onDisappear { cancelChallenge() }
+    }
+
+    @MainActor
+    private func cancelChallenge() {
+        guard !didFinish else { return }
+        didFinish = true
+        if case .failed(let message) = status {
+            CloudflareRetryCenter.signalFailed(reason: message)
+        } else {
+            CloudflareRetryCenter.signalFailed(reason: String(localized: "Cloudflare 验证已取消"))
+        }
+        onCancelled()
     }
 }
 

@@ -11,7 +11,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
     private var currentFilters = SearchFilterState()
     private var currentRecordHistory = false
     private var currentSearchScope = SearchScope.videos
-    private var didLoadHistory = false
 
     private enum SearchScope {
         case videos
@@ -24,15 +23,11 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
     }
 
     override func load() {
-        search(keyword: currentKeyword, filters: currentFilters, recordHistory: false)
+        currentRecordHistory = false
+        super.load()
     }
 
-    func loadHistoryIfNeeded() {
-        guard !didLoadHistory else { return }
-        loadHistory()
-    }
-
-    private func loadHistory() {
+    func loadHistory() {
         let snapshot = searchFeature.recentHistory(limit: 12)
         let count = Int(snapshot.itemCount())
         history = (0..<count).compactMap { index in
@@ -45,13 +40,11 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
                 filterData: item.filterData
             )
         }
-        didLoadHistory = true
     }
 
     func clearHistory() {
         _ = searchFeature.clearHistory()
         history = []
-        didLoadHistory = true
     }
 
     func showHistory() {
@@ -82,7 +75,7 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         currentRecordHistory = recordHistory
         currentSearchScope = .videos
         self.filters = nextFilters
-        AppLogger.log("search kw=\(trimmedKeyword) filters=\(nextFilters.activeCount)")
+        AppLogger.log("search filters=\(nextFilters.activeCount)")
         super.load()
     }
 
@@ -93,7 +86,7 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         currentRecordHistory = false
         currentSearchScope = .artist
         filters.reset()
-        AppLogger.log("search artist=\(trimmedArtistName)")
+        AppLogger.log("search artist")
         super.load()
     }
 
@@ -104,7 +97,7 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         currentRecordHistory = false
         currentSearchScope = .subscribedArtist
         filters.reset()
-        AppLogger.log("search subscribed artist=\(trimmedArtistName)")
+        AppLogger.log("search subscribed artist")
         super.load()
     }
 
@@ -117,44 +110,38 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         filters.reset()
     }
 
-    override func executeLoad(page: Int32, appendingTo existingSnapshot: SearchScreenSnapshot?, generation: Int) async {
-        do {
-            let snapshot: SearchSnapshot
-            switch currentSearchScope {
-            case .artist:
-                snapshot = try await searchFeature.searchArtist(keyword: currentKeyword, page: page)
-            case .subscribedArtist:
-                snapshot = try await searchFeature.searchSubscribedArtist(keyword: currentKeyword, page: page)
-            case .videos:
-                let filterDataJSON = Self.encodeFilterData(currentFilters)
-                snapshot = try await searchFeature.searchAdvanced(
-                    keyword: currentKeyword,
-                    genre: currentFilters.genre?.searchKey,
-                    sort: currentFilters.sort?.searchKey,
-                    broad: currentFilters.broad,
-                    releaseDate: currentFilters.releaseDate?.searchKey,
-                    duration: currentFilters.duration?.searchKey,
-                    tags: currentFilters.selectedTagKeys.joined(separator: "\n"),
-                    brands: currentFilters.selectedBrandKeys.joined(separator: "\n"),
-                    filterSummary: currentFilters.summaryItems.joined(separator: " · "),
-                    filterData: filterDataJSON,
-                    page: page,
-                    recordHistory: currentRecordHistory && page == 1
-                )
-            }
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            let screenSnapshot = SearchScreenSnapshot(snapshot, appendingTo: existingSnapshot)
-            if currentRecordHistory && page == 1 {
-                loadHistory()
-            }
-            applyLoadResult(screenSnapshot)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            applyLoadError(error, appendingTo: existingSnapshot)
+    override func fetchPage(page: Int32, appendingTo existingSnapshot: SearchScreenSnapshot?) async throws -> SearchScreenSnapshot {
+        let snapshot: SearchSnapshot
+        switch currentSearchScope {
+        case .artist:
+            snapshot = try await searchFeature.searchArtist(keyword: currentKeyword, page: page)
+        case .subscribedArtist:
+            snapshot = try await searchFeature.searchSubscribedArtist(keyword: currentKeyword, page: page)
+        case .videos:
+            let filterDataJSON = Self.encodeFilterData(currentFilters)
+            snapshot = try await searchFeature.searchAdvanced(
+                keyword: currentKeyword,
+                genre: currentFilters.genre?.searchKey,
+                sort: currentFilters.sort?.searchKey,
+                broad: currentFilters.broad,
+                releaseDate: currentFilters.releaseDate?.searchKey,
+                duration: currentFilters.duration?.searchKey,
+                tags: currentFilters.selectedTagKeys.joined(separator: "\n"),
+                brands: currentFilters.selectedBrandKeys.joined(separator: "\n"),
+                filterSummary: currentFilters.summaryItems.joined(separator: " · "),
+                filterData: filterDataJSON,
+                page: page,
+                recordHistory: currentRecordHistory && page == 1
+            )
         }
+        try Task.checkCancellation()
+        let screenSnapshot = SearchScreenSnapshot(snapshot, appendingTo: existingSnapshot)
+        if currentRecordHistory && page == 1 {
+            loadHistory()
+        }
+        return screenSnapshot
     }
+
     private static func encodeFilterData(_ filters: SearchFilterState) -> String {
         let codable = SearchFilterCodable.from(filters)
         guard let data = try? JSONEncoder().encode(codable),

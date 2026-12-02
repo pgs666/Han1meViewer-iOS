@@ -7,18 +7,18 @@ struct HomeView: View {
     private let commentFeature: CommentFeature
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// User-customised home-section ordering. Stored as a comma-separated
-    /// list of section keys in NSUserDefaults under `home_section_order`.
+    /// list of section keys in NSUserDefaults for the active site.
     /// Edited by HomeSectionOrderView (设置 → 首页栏目排序). Empty = use
     /// the order the server returned. Sections present in the snapshot
     /// but absent from the saved order are appended at the end (so newly
     /// added server sections still surface).
-    @AppStorage("home_section_order") private var homeSectionOrderRaw: String = ""
+    @AppStorage(HomeSectionStorage.current.orderKey) private var homeSectionOrderRaw: String = ""
 
     /// Comma-separated list of section keys the user has hidden from the
     /// home page. Defaults to `aiGenerated` so a fresh install hides AI-
     /// generated anime out of the box; the user can drag it into "已显示"
     /// in the section-order page to bring it back.
-    @AppStorage("home_section_hidden") private var homeSectionHiddenRaw: String = "aiGenerated"
+    @AppStorage(HomeSectionStorage.current.hiddenKey) private var homeSectionHiddenRaw: String = "aiGenerated"
 
     /// Vertical scroll offset of the loaded home content, used to fade the
     /// self-drawn large "首页" title into a compact inline header on scroll.
@@ -167,9 +167,9 @@ struct HomeView: View {
     /// silently ignored.
     /// Apply the user's home-section preferences to the snapshot's
     /// sections. Two-step:
-    /// 1. Drop any section listed in `home_section_hidden` (defaults to
+    /// 1. Drop any section listed in the hidden preference (defaults to
     ///    `aiGenerated`).
-    /// 2. Reorder the remaining sections by `home_section_order`. Sections
+    /// 2. Reorder the remaining sections by their saved order. Sections
     ///    in the snapshot but absent from the saved order are appended at
     ///    the end (so newly added server sections still surface).
     /// Saved keys that don't correspond to any section in the snapshot

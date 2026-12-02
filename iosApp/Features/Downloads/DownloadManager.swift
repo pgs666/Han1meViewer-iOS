@@ -247,23 +247,19 @@ final class DownloadManager: NSObject, ObservableObject {
         guard parts.count == 2 else { return }
         let (videoCode, quality) = (parts[0], parts[1])
         Task {
-            do {
-                guard let freshURL = try await urlRefresher.freshURL(
-                    videoCode: videoCode,
-                    quality: quality
-                ) else {
-                    store.updateState(videoCode: videoCode, quality: quality, state: Int32(DownloadState.failed.rawValue))
-                    reloadItems()
-                    return
-                }
+            defer { startNextIfPossible() }
+            let freshURL = try? await urlRefresher.freshURL(videoCode: videoCode, quality: quality)
+            // A pause, deletion or new transfer may have happened during the lookup.
+            guard activeTasks[key] == nil,
+                  store.find(videoCode: videoCode, quality: quality)?.state == Int32(DownloadState.downloading.rawValue)
+            else { return }
+            if let freshURL {
                 store.updateRemoteUrl(videoCode: videoCode, quality: quality, remoteUrl: freshURL)
                 store.updateState(videoCode: videoCode, quality: quality, state: Int32(DownloadState.queued.rawValue))
-                reloadItems()
-                startNextIfPossible()
-            } catch {
+            } else {
                 store.updateState(videoCode: videoCode, quality: quality, state: Int32(DownloadState.failed.rawValue))
-                reloadItems()
             }
+            reloadItems()
         }
     }
 
@@ -311,15 +307,17 @@ extension DownloadManager {
     }
 
     /// Task completion. MainActor-only.
-    func handleCompletion(key: String, httpStatus: Int?, error: NSError?) {
+    func handleCompletion(key: String, httpStatus: Int?, result: Result<Void, Error>) {
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
         activeTasks[key] = nil
-        if let error {
+        defer { startNextIfPossible() }
+        switch result {
+        case .failure(let failure):
+            let error = failure as NSError
             // Explicit user-cancel produced resume data → already paused;
             // don't overwrite that state.
-            if error.code == NSURLErrorCancelled {
-                startNextIfPossible()
+            if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled {
                 return
             }
             // Only a CDN-link-expiry-class failure warrants re-resolving
@@ -331,16 +329,15 @@ extension DownloadManager {
                 AppLogger.log("download link-expiry v=\(parts[0]) q=\(parts[1]) status=\(httpStatus ?? -1) attempt=\(count + 1); refetching")
                 refetchAndRequeue(key)
             } else {
-                AppLogger.log("download failed v=\(parts[0]) q=\(parts[1]) status=\(httpStatus ?? -1) code=\(error.code); giving up")
+                AppLogger.log("download failed v=\(parts[0]) q=\(parts[1]) status=\(httpStatus ?? -1) error=\(error.domain)#\(error.code); giving up")
                 store?.updateState(
                     videoCode: parts[0],
                     quality: parts[1],
                     state: Int32(DownloadState.failed.rawValue)
                 )
                 reloadItems()
-                startNextIfPossible()
             }
-        } else {
+        case .success:
             AppLogger.log("download finished v=\(parts[0]) q=\(parts[1])")
             refetchCounts[key] = nil
             store?.updateState(
@@ -349,7 +346,6 @@ extension DownloadManager {
                 state: Int32(DownloadState.finished.rawValue)
             )
             reloadItems()
-            startNextIfPossible()
         }
     }
 

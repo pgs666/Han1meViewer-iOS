@@ -308,7 +308,7 @@ struct KSPlayerView: View {
 
     private func handlePlaybackFinished(error: Error?) {
         if let error {
-            AppLogger.log("player finish error=\(error.localizedDescription)")
+            AppLogger.log("player finish errorCode=\((error as NSError).code)")
             statusObserver.reportFailure(error)
         } else {
             onPlaybackEnded()
@@ -543,6 +543,19 @@ struct KSPlayerView: View {
 
     private var emptyPlaceholder: some View {
         KSPlayerEmptyPlaceholder()
+            .overlay(alignment: .topLeading) {
+                KSPlayerIconButton(
+                    systemImage: "chevron.backward",
+                    label: isFullscreen ? String(localized: "退出全屏") : String(localized: "返回")
+                ) {
+                    if isFullscreen {
+                        isFullscreen = false
+                    } else {
+                        onBack()
+                    }
+                }
+                .padding(8)
+            }
     }
 
     // MARK: - Helpers

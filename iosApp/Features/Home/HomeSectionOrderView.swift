@@ -5,10 +5,10 @@ import SwiftUI
 /// keys (HomeView reads both via @AppStorage and applies them on the next
 /// render — the change is live the moment the user backs out):
 ///
-/// - `home_section_order`  — comma-joined keys of VISIBLE sections, in
+/// - The order key lists comma-separated keys of VISIBLE sections, in
 ///   user-preferred order. Empty = use the order the server returned for
 ///   visible sections.
-/// - `home_section_hidden` — comma-joined keys of HIDDEN sections.
+/// - The hidden key lists HIDDEN sections.
 ///   Defaults to `aiGenerated` so a fresh install hides AI-generated
 ///   anime out of the box.
 ///
@@ -27,8 +27,8 @@ import SwiftUI
 /// handles). Swipe actions don't fight any other gesture and match the
 /// platform-standard idiom users already know from Mail / Messages.
 struct HomeSectionOrderView: View {
-    @AppStorage("home_section_order") private var visibleRaw: String = ""
-    @AppStorage("home_section_hidden") private var hiddenRaw: String = "aiGenerated"
+    @AppStorage(HomeSectionStorage.current.orderKey) private var visibleRaw: String = ""
+    @AppStorage(HomeSectionStorage.current.hiddenKey) private var hiddenRaw: String = "aiGenerated"
 
     @State private var visibleItems: [SectionItem] = []
     @State private var hiddenItems: [SectionItem] = []
@@ -124,7 +124,7 @@ struct HomeSectionOrderView: View {
         }
         .navigationTitle("首页栏目排序")
         .navigationBarTitleDisplayMode(.inline)
-        .hidesTabBarOnAppear()
+        .toolbar(.hidden, for: .tabBar)
         // NOTE: do NOT force editMode to .active here. With editMode
         // active, SwiftUI reserves the trailing edge for the reorder
         // handle and silently disables `.swipeActions`, so the user
@@ -239,5 +239,24 @@ struct HomeSectionOrderView: View {
             .filter { Self.defaultHiddenKeys.contains($0) }
             .map { SectionItem(key: $0) }
         save()
+    }
+}
+
+/// Site switches relaunch the app. Seed each site's keys once from the old
+/// shared preferences, which stay intact until the other site also migrates.
+struct HomeSectionStorage {
+    static let current = HomeSectionStorage(isAVSite: AppDomain.isAVSite)
+    let orderKey: String
+    let hiddenKey: String
+
+    init(isAVSite: Bool, defaults: UserDefaults = .standard) {
+        let site = isAVSite ? "av" : "main"
+        orderKey = "home_section_order_\(site)"
+        hiddenKey = "home_section_hidden_\(site)"
+        for (legacy, scoped) in [("home_section_order", orderKey), ("home_section_hidden", hiddenKey)] {
+            if defaults.object(forKey: scoped) == nil, let saved = defaults.string(forKey: legacy) {
+                defaults.set(saved, forKey: scoped)
+            }
+        }
     }
 }

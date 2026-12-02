@@ -72,7 +72,7 @@ final class VideoDetailViewModel: ObservableObject {
             return
         } catch {
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
-            AppLogger.log("video load failed v=\(videoCode): \(ErrorMessage.userFriendly(error))")
+            AppLogger.log("video load failed v=\(videoCode): errorCode=\((error as NSError).code)")
             state = .failed(ErrorMessage.userFriendly(error))
         }
     }
@@ -186,7 +186,7 @@ final class VideoDetailViewModel: ObservableObject {
                 try await operation()
                 AppLogger.log("action ok id=\(id)")
             } catch {
-                AppLogger.log("action failed id=\(id): \(ErrorMessage.userFriendly(error))")
+                AppLogger.log("action failed id=\(id): errorCode=\((error as NSError).code)")
                 CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
                 actionMessage = VideoActionMessage(message: ErrorMessage.userFriendly(error), kind: .failure)
             }
