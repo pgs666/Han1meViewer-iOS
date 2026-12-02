@@ -33,8 +33,7 @@ struct VideoCardLayoutSettingsView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("视频卡片大小")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBarOnAppear()
     }
 
     private var controls: some View {

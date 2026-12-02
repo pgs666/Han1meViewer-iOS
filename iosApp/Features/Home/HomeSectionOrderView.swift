@@ -123,8 +123,7 @@ struct HomeSectionOrderView: View {
             }
         }
         .navigationTitle("首页栏目排序")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBarOnAppear()
         // NOTE: do NOT force editMode to .active here. With editMode
         // active, SwiftUI reserves the trailing edge for the reorder
         // handle and silently disables `.swipeActions`, so the user

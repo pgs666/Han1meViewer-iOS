@@ -77,8 +77,7 @@ struct SettingsView: View {
             crashReportSection
         }
         .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBarOnAppear()
         .confirmationDialog(
             activeConfirmation?.title ?? "",
             isPresented: confirmationBinding,
@@ -658,8 +657,7 @@ private struct CustomMirrorView: View {
             }
         }
         .navigationTitle("自定义镜像站")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBarOnAppear()
     }
 
     private func save() {
