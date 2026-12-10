@@ -31,7 +31,11 @@ struct DownloadUIItem: Identifiable, Equatable {
 
     var isFinished: Bool { state == .finished }
 
-    var localFileURL: URL { URL(fileURLWithPath: localPath) }
+    /// Resolve dynamically inside the current app sandbox so downloads remain
+    /// playable even if iOS rotates the container UUID on app updates.
+    var localFileURL: URL {
+        DownloadFileStore.videoURL(videoCode: videoCode, quality: quality)
+    }
 
     var localCoverURL: URL {
         DownloadFileStore.coverURL(videoCode: videoCode, quality: quality)

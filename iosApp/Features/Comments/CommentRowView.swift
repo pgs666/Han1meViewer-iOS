@@ -3,6 +3,7 @@ import SwiftUI
 struct CommentRowView: View {
     let comment: CommentRow
     let isRunningLike: Bool
+    var showsRepliesButton: Bool = true
     let onReply: () -> Void
     let onShowReplies: () -> Void
     let onLike: () -> Void
@@ -47,7 +48,7 @@ struct CommentRowView: View {
                     .disabled(isRunningLike)
 
                     Button("回复", action: onReply)
-                    if comment.hasMoreReplies {
+                    if showsRepliesButton, comment.hasMoreReplies {
                         Button("查看 \(comment.replyCount ?? 0) 条回复", action: onShowReplies)
                     }
                 }

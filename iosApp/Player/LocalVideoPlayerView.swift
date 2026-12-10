@@ -14,6 +14,8 @@ struct LocalVideoPlayerView: View {
 
     @State private var isFullscreen = false
     @State private var videoNaturalSize: CGSize?
+    @State private var orientationWorkItem: DispatchWorkItem?
+    private let initialSnapshot: VideoDetailScreenSnapshot
     /// Mirrors the streaming detail page's preference so portrait videos
     /// can stay portrait in fullscreen.
     @AppStorage("force_portrait_fullscreen_for_vertical_videos")
@@ -21,19 +23,25 @@ struct LocalVideoPlayerView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    private var snapshot: VideoDetailScreenSnapshot {
-        VideoDetailScreenSnapshot.local(
+    @MainActor
+    init(videoCode: String, quality: String, title: String, fileURL: URL) {
+        self.videoCode = videoCode
+        self.quality = quality
+        self.title = title
+        self.fileURL = fileURL
+        let savedMillis = DownloadManager.shared.playbackPosition(videoCode: videoCode, quality: quality)
+        self.initialSnapshot = VideoDetailScreenSnapshot.local(
             videoCode: videoCode,
             title: title,
             fileURL: fileURL,
             coverUrl: nil,
-            playbackPositionMillis: DownloadManager.shared.playbackPosition(videoCode: videoCode, quality: quality)
+            playbackPositionMillis: savedMillis
         )
     }
 
     var body: some View {
         KSPlayerView(
-            snapshot: snapshot,
+            snapshot: initialSnapshot,
             isFullscreen: $isFullscreen,
             onProgress: { seconds in
                 DownloadManager.shared.updatePlaybackPosition(
@@ -47,7 +55,8 @@ struct LocalVideoPlayerView: View {
                 DownloadManager.shared.updatePlaybackPosition(
                     videoCode: videoCode,
                     quality: quality,
-                    positionMillis: 0
+                    positionMillis: 0,
+                    force: true
                 )
             },
             onBack: { dismiss() },
@@ -56,22 +65,33 @@ struct LocalVideoPlayerView: View {
         .background(Color.black.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .enableInteractivePopOnHiddenNavBar(disabled: isFullscreen)
         .hidesTabBarOnAppear()
         .logScreen("LocalPlayer v=\(videoCode)")
         .statusBarHidden(isFullscreen)
         .ignoresSafeArea(edges: isFullscreen ? .all : [])
         .onDisappear {
+            orientationWorkItem?.cancel()
+            orientationWorkItem = nil
             if isFullscreen {
                 AppOrientationController.shared.unlockAfterFullscreen()
             }
         }
         .onValueChange(of: isFullscreen) { newValue in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+            orientationWorkItem?.cancel()
+            let workItem = DispatchWorkItem {
                 if newValue {
                     AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
                 } else {
                     AppOrientationController.shared.unlockAfterFullscreen()
                 }
+            }
+            orientationWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: workItem)
+        }
+        .onValueChange(of: videoNaturalSize) { _ in
+            if isFullscreen {
+                AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
             }
         }
     }

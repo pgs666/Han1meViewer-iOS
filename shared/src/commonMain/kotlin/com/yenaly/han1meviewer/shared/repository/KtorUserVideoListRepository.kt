@@ -9,7 +9,6 @@ import com.yenaly.han1meviewer.shared.session.KtorCookieBridge
 import com.yenaly.han1meviewer.shared.session.SessionStore
 import kotlinx.serialization.json.Json
 import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -26,8 +25,8 @@ class KtorUserVideoListRepository(
     private val parser: HtmlParser = KsoupHtmlParser(baseUrl),
     private val videoLanguageProvider: () -> String = { "zht" },
 ) : UserVideoListRepository {
-    private val cookieBridge = KtorCookieBridge(sessionStore, baseUrl, videoLanguageProvider)
-    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies, isAlreadyLogin = cookieBridge::hasConfirmedLogin)
+    private val cookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
+    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies)
 
     override suspend fun getUserVideoList(
         userId: String,
@@ -38,9 +37,9 @@ class KtorUserVideoListRepository(
             header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
             header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             parameter("page", page)
-            cookieBridge.applyStoredCookies(this)
+            cookieBridge.applyStoredCookies(this, requireSession = true)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
 
         val body = response.bodyAsText()
         return withContext(Dispatchers.Default) { parser.parseUserVideoList(body, page) }
@@ -52,9 +51,9 @@ class KtorUserVideoListRepository(
             header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             parameter("list", listCode)
             parameter("page", page)
-            cookieBridge.applyStoredCookies(this)
+            cookieBridge.applyStoredCookies(this, requireSession = true)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
 
         val body = response.bodyAsText()
         return withContext(Dispatchers.Default) { parser.parseUserVideoList(body, page) }
@@ -69,8 +68,8 @@ class KtorUserVideoListRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): io.ktor.client.statement.HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/deletePlayitem",
                 formParameters = parameters {
                     append("playlist_id", type.path) // "likes" or "saves"
@@ -80,7 +79,6 @@ class KtorUserVideoListRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -89,7 +87,7 @@ class KtorUserVideoListRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, baseUrl) },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to remove user list item.")
         val body = response.bodyAsText()
         val returnedVideoCode = try {
@@ -114,8 +112,8 @@ class KtorUserVideoListRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): io.ktor.client.statement.HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/save",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -127,7 +125,6 @@ class KtorUserVideoListRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -136,7 +133,7 @@ class KtorUserVideoListRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, "$baseUrl/watch?v=$videoCode") },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to update list state.")
     }
 }

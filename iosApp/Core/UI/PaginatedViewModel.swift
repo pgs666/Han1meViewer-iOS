@@ -1,5 +1,4 @@
 import SwiftUI
-import Han1meShared
 
 protocol PaginatedSnapshot {
     var page: Int32 { get }
@@ -7,6 +6,10 @@ protocol PaginatedSnapshot {
     var loadMoreError: String? { get }
     var lastItemID: String? { get }
     func withLoadMoreError(_ message: String) -> Self
+}
+
+enum PaginationError: Error {
+    case authenticationRequired(String)
 }
 
 @MainActor
@@ -21,64 +24,54 @@ class PaginatedViewModel<S: PaginatedSnapshot>: ObservableObject {
 
     @Published var state: State = .idle
 
-    private var currentPage: Int32 = 0
-    private var hasNextPage = false
     private var loadTask: Task<Void, Never>?
-    private var loadMoreTask: Task<Void, Never>?
     private var requestGeneration = 0
-    private var isRetryingCF = false
 
     deinit {
         loadTask?.cancel()
-        loadMoreTask?.cancel()
     }
 
     func load() {
-        loadTask?.cancel()
-        loadMoreTask?.cancel()
-        requestGeneration += 1
-        let generation = requestGeneration
-        currentPage = 0
-        hasNextPage = false
+        cancelLoading()
         state = .loading
-        loadTask = Task { [weak self] in
-            await self?.executeLoad(page: 1, appendingTo: nil, generation: generation)
-        }
+        startLoad(page: 1, appendingTo: nil)
     }
 
     func refresh() async {
-        loadTask?.cancel()
-        loadMoreTask?.cancel()
-        requestGeneration += 1
-        let generation = requestGeneration
-        currentPage = 0
-        hasNextPage = false
-        let existingSnapshot: S? = if case .loaded(let s) = state { s } else { nil }
-        await executeLoad(page: 1, appendingTo: existingSnapshot, generation: generation)
+        guard !Task.isCancelled else { return }
+        cancelLoading()
+        // Keep the displayed rows during refresh. Only later pages merge with them.
+        switch state {
+        case .loaded: break
+        default: state = .loading
+        }
+        let task = startLoad(page: 1, appendingTo: nil)
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     func loadIfNeeded() {
-        if case .idle = state {
-            load()
-        }
+        if case .idle = state { load() }
     }
 
     func loadMoreIfNeeded(currentItemID: String?) {
-        guard hasNextPage, !state.isLoading else { return }
-        guard case .loaded(let snapshot) = state else { return }
-        guard snapshot.lastItemID == currentItemID else { return }
-
-        let nextPage = currentPage + 1
-        let generation = requestGeneration
+        guard loadTask == nil, case .loaded(let snapshot) = state,
+              snapshot.hasNext, snapshot.lastItemID == currentItemID else { return }
         state = .loadingMore(snapshot)
-        loadMoreTask = Task { [weak self] in
-            await self?.executeLoad(page: nextPage, appendingTo: snapshot, generation: generation)
-        }
+        startLoad(page: snapshot.page + 1, appendingTo: snapshot)
     }
 
     func cancelLoading() {
+        requestGeneration += 1
         loadTask?.cancel()
-        loadMoreTask?.cancel()
+        loadTask = nil
+        clearLoadingState()
+    }
+
+    private func clearLoadingState() {
         switch state {
         case .loading:
             state = .idle
@@ -90,62 +83,49 @@ class PaginatedViewModel<S: PaginatedSnapshot>: ObservableObject {
     }
 
     func resetPaginationToIdle() {
-        loadTask?.cancel()
-        loadMoreTask?.cancel()
-        requestGeneration += 1
-        currentPage = 0
-        hasNextPage = false
+        cancelLoading()
         state = .idle
     }
 
-    var currentGeneration: Int { requestGeneration }
-
-    func applyLoadResult(_ snapshot: S) {
-        currentPage = snapshot.page
-        hasNextPage = snapshot.hasNext
-        state = .loaded(snapshot)
-    }
-
-    func applyLoadError(_ error: Error, appendingTo existingSnapshot: S?) {
-        if DomainErrorCode.isCloudflare(error) && !isRetryingCF {
-            // Show CF challenge and auto-retry
-            CloudflareChallengeCenter.requestChallenge()
-            let page = existingSnapshot?.page ?? 1
-            Task { [weak self] in
-                await self?.retryAfterCloudflare(page: page, appendingTo: existingSnapshot)
+    @discardableResult
+    private func startLoad(page: Int32, appendingTo existing: S?) -> Task<Void, Never> {
+        let generation = requestGeneration
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.requestGeneration == generation {
+                    self.loadTask = nil
+                }
             }
-            return
+            do {
+                let snapshot = try await CloudflareRetryCenter.retryOnCloudflare { [weak self] in
+                    guard let self, self.requestGeneration == generation else { throw CancellationError() }
+                    return try await self.fetchPage(page: page, appendingTo: existing)
+                }
+                try Task.checkCancellation()
+                guard let self, self.requestGeneration == generation else { return }
+                self.state = .loaded(snapshot)
+            } catch {
+                guard let self, self.requestGeneration == generation else { return }
+                if Task.isCancelled {
+                    self.clearLoadingState()
+                    return
+                }
+                AppLogger.log("page load failed page=\(page)")
+                if case PaginationError.authenticationRequired(let message) = error {
+                    self.state = .failed(message)
+                } else if let existing {
+                    self.state = .loaded(existing.withLoadMoreError(ErrorMessage.userFriendly(error)))
+                } else {
+                    self.state = .failed(ErrorMessage.userFriendly(error))
+                }
+            }
         }
-        
-        if let existingSnapshot {
-            state = .loaded(existingSnapshot.withLoadMoreError(ErrorMessage.userFriendly(error)))
-        } else {
-            state = .failed(ErrorMessage.userFriendly(error))
-        }
-        AppLogger.log("load failed: \(ErrorMessage.userFriendly(error))")
+        loadTask = task
+        return task
     }
 
-    func setFailed(_ message: String) {
-        state = .failed(message)
-    }
-
-    /// Subclasses override this to perform the actual data loading.
-    /// Call `applyLoadResult` on success or `applyLoadError` on failure.
-    func executeLoad(page: Int32, appendingTo existingSnapshot: S?, generation: Int) async {
-        fatalError("Subclasses must override executeLoad")
-    }
-
-    /// Retries after Cloudflare challenge is resolved.
-    private func retryAfterCloudflare(page: Int32, appendingTo existingSnapshot: S?) async {
-        guard !isRetryingCF else { return }
-        isRetryingCF = true
-        defer { isRetryingCF = false }
-
-        let resolved = await CloudflareRetryCenter.waitForResolution()
-        if resolved {
-            let generation = requestGeneration
-            await executeLoad(page: page, appendingTo: existingSnapshot, generation: generation)
-        }
+    func fetchPage(page: Int32, appendingTo existingSnapshot: S?) async throws -> S {
+        fatalError("Subclasses must override fetchPage")
     }
 }
 

@@ -8,10 +8,13 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
 object SetCookieParser {
-    fun parseAll(headers: List<String>, fallbackDomain: String): List<SessionCookie> {
+    private val COMBINED_SET_COOKIE_SPLIT_REGEX = Regex(""", (?=[A-Za-z0-9!#$%&'*+\-.^_`|~]+=)""")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    fun parseAll(headers: List<String>, fallbackDomain: String, defaultPath: String = "/"): List<SessionCookie> {
         return headers
             .flatMap { it.splitCombinedSetCookies() }
-            .mapNotNull { header -> parse(header, fallbackDomain) }
+            .mapNotNull { header -> parse(header, fallbackDomain, defaultPath) }
     }
 
     /**
@@ -28,12 +31,12 @@ object SetCookieParser {
      */
     private fun String.splitCombinedSetCookies(): List<String> {
         if (isEmpty()) return emptyList()
-        return split(Regex(""", (?=[A-Za-z0-9!#$%&'*+\-.^_`|~]+=)"""))
+        return split(COMBINED_SET_COOKIE_SPLIT_REGEX)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
     }
 
-    fun parse(header: String, fallbackDomain: String): SessionCookie? {
+    fun parse(header: String, fallbackDomain: String, defaultPath: String = "/"): SessionCookie? {
         val parts = header.split(";").map { it.trim() }.filter { it.isNotEmpty() }
         val nameValue = parts.firstOrNull() ?: return null
         val separator = nameValue.indexOf('=')
@@ -52,7 +55,7 @@ object SetCookieParser {
             name = nameValue.substring(0, separator),
             value = nameValue.substring(separator + 1),
             domain = attributes["domain"] ?: fallbackDomain,
-            path = attributes["path"] ?: "/",
+            path = attributes["path"]?.takeIf { it.startsWith("/") } ?: defaultPath,
             expiresAtEpochMillis = expirationMillis(attributes),
             secure = attributes.containsKey("secure"),
             httpOnly = attributes.containsKey("httponly"),
@@ -66,7 +69,7 @@ object SetCookieParser {
     }
 
     private fun parseExpiresMillis(value: String): Long? {
-        val parts = value.replace(",", "").split(Regex("\\s+")).filter { it.isNotBlank() }
+        val parts = value.replace(",", "").split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         val offset = if (parts.firstOrNull()?.all { it.isLetter() } == true) 1 else 0
         val day = parts.getOrNull(offset)?.toIntOrNull() ?: return null
         val month = parts.getOrNull(offset + 1)?.toMonth() ?: return null

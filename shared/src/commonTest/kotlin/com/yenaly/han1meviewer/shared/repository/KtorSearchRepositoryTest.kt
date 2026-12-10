@@ -50,7 +50,7 @@ class KtorSearchRepositoryTest {
             client = testHttpClient(engine),
         )
         val homeRepository = object : HomeRepository {
-            override suspend fun getHomePage() = HomePage(null, null, null, null, emptyList(), null)
+            override suspend fun getHomePage(requireSession: Boolean) = HomePage(null, null, null, null, emptyList(), null)
         }
 
         val feature = HomeFeature(homeRepository, searchRepository = repository)

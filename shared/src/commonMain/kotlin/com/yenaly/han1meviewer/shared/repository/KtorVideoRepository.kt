@@ -1,13 +1,13 @@
 package com.yenaly.han1meviewer.shared.repository
 
 import com.yenaly.han1meviewer.shared.model.HanimeVideo
+import com.yenaly.han1meviewer.shared.network.AnonymousMirror
 import com.yenaly.han1meviewer.shared.network.createHan1meHttpClient
 import com.yenaly.han1meviewer.shared.parser.KsoupHtmlParser
 import com.yenaly.han1meviewer.shared.parser.HtmlParser
 import com.yenaly.han1meviewer.shared.session.KtorCookieBridge
 import com.yenaly.han1meviewer.shared.session.SessionStore
 import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
@@ -24,8 +24,8 @@ class KtorVideoRepository(
     private val parser: HtmlParser = KsoupHtmlParser(baseUrl),
     private val videoLanguageProvider: () -> String = { "zht" },
 ) : VideoRepository {
-    private val cookieBridge = KtorCookieBridge(sessionStore, baseUrl, videoLanguageProvider)
-    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies, isAlreadyLogin = cookieBridge::hasConfirmedLogin)
+    private val cookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
+    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies)
 
     override suspend fun getVideo(videoCode: String): HanimeVideo {
         val response = client.get("$baseUrl/watch?v=$videoCode") {
@@ -33,11 +33,17 @@ class KtorVideoRepository(
             header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             cookieBridge.applyStoredCookies(this)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to load video.")
 
         val body = response.bodyAsText()
-        return withContext(Dispatchers.Default) { parser.parseVideo(body, videoCode) }
+        val page = withContext(Dispatchers.Default) { parser.parseVideo(body, videoCode) }
+        return if (response.call.request.attributes.contains(AnonymousMirror)) {
+            page.copy(
+                myList = null, isFav = false, currentUserId = null, csrfToken = null,
+                artist = page.artist?.copy(subscription = null),
+            )
+        } else page
     }
 
     override suspend fun setFavorite(
@@ -50,8 +56,8 @@ class KtorVideoRepository(
         val currentUserId = requireMutationUserId(userId)
 
         suspend fun submitFavorite(token: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/like",
                 formParameters = parameters {
                     append("like-foreign-id", videoCode)
@@ -63,7 +69,6 @@ class KtorVideoRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", token)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -72,7 +77,7 @@ class KtorVideoRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, "$baseUrl/watch?v=$videoCode") },
             submit = ::submitFavorite,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to update favorite state.")
     }
 
@@ -85,8 +90,8 @@ class KtorVideoRepository(
         val initialToken = requireMutationCsrfToken(csrfToken)
 
         suspend fun submitListItem(token: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/save",
                 formParameters = parameters {
                     append("_token", token)
@@ -98,7 +103,6 @@ class KtorVideoRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", token)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -107,7 +111,7 @@ class KtorVideoRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, "$baseUrl/watch?v=$videoCode") },
             submit = ::submitListItem,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to update list state.")
     }
 
@@ -120,8 +124,8 @@ class KtorVideoRepository(
         val initialToken = requireMutationCsrfToken(csrfToken)
 
         suspend fun submitSubscription(token: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/subscribe",
                 formParameters = parameters {
                     append("_token", token)
@@ -132,7 +136,6 @@ class KtorVideoRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", token)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -141,7 +144,7 @@ class KtorVideoRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, baseUrl) },
             submit = ::submitSubscription,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to update artist subscription.")
     }
 }

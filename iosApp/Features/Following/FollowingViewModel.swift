@@ -9,22 +9,13 @@ final class FollowingViewModel: PaginatedViewModel<FollowingScreenSnapshot> {
         self.followingFeature = followingFeature
     }
 
-    override func executeLoad(page: Int32, appendingTo existingSnapshot: FollowingScreenSnapshot?, generation: Int) async {
-        do {
-            let snapshot = try await followingFeature.loadFollowing(page: page)
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            if snapshot.authRequired {
-                setFailed(String(localized: "following.auth.required"))
-                return
-            }
-            let screenSnapshot = FollowingScreenSnapshot(snapshot, appendingTo: existingSnapshot)
-            applyLoadResult(screenSnapshot)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            applyLoadError(error, appendingTo: existingSnapshot)
+    override func fetchPage(page: Int32, appendingTo existingSnapshot: FollowingScreenSnapshot?) async throws -> FollowingScreenSnapshot {
+        let snapshot = try await followingFeature.loadFollowing(page: page)
+        try Task.checkCancellation()
+        if snapshot.authRequired {
+            throw PaginationError.authenticationRequired(String(localized: "following.auth.required"))
         }
+        return FollowingScreenSnapshot(snapshot, appendingTo: existingSnapshot)
     }
 }
 

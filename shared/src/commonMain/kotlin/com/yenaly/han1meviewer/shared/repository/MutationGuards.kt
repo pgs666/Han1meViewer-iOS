@@ -5,6 +5,11 @@ import com.yenaly.han1meviewer.shared.model.DomainException
 import com.yenaly.han1meviewer.shared.parser.HtmlParser
 import com.yenaly.han1meviewer.shared.session.KtorCookieBridge
 import io.ktor.client.HttpClient
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.Parameters
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
@@ -13,6 +18,28 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val CSRF_INPUT_REGEX = Regex(
+    """<input\b[^>]*\bname\s*=\s*["']_token["'][^>]*\bvalue\s*=\s*["']([^"']+)["']""",
+    RegexOption.IGNORE_CASE,
+)
+private val CSRF_META_REGEX = Regex(
+    """<meta\b[^>]*\bname\s*=\s*["']csrf-token["'][^>]*\bcontent\s*=\s*["']([^"']+)["']""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal suspend fun HttpClient.submitSessionForm(
+    cookieBridge: KtorCookieBridge,
+    url: String,
+    formParameters: Parameters,
+    configure: HttpRequestBuilder.() -> Unit,
+): HttpResponse = post(url) {
+    setBody(FormDataContent(formParameters))
+    cookieBridge.applyStoredCookies(this, requireSession = true)
+    configure()
+}
 
 /**
  * Fetches [pageUrl] solely to (a) refresh cookies (the server rotates
@@ -31,11 +58,16 @@ internal suspend fun fetchFreshCsrfTokenAt(
         val response = client.get(pageUrl) {
             header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
             header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            cookieBridge.applyStoredCookies(this)
+            cookieBridge.applyStoredCookies(this, requireSession = true)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         if (response.status.value !in 200..299) return null
-        parser.extractCsrfToken(response.bodyAsText())
+        val html = response.bodyAsText()
+        withContext(Dispatchers.Default) {
+            CSRF_INPUT_REGEX.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: CSRF_META_REGEX.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: parser.extractCsrfToken(html)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

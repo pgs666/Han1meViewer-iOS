@@ -68,6 +68,9 @@ final class HomeViewModel: ObservableObject {
                 startTrailerLoad(generation: generation)
             }
         } catch is CancellationError {
+            if generation == loadGeneration, case .loading = state {
+                state = .idle
+            }
             return
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
@@ -81,7 +84,7 @@ final class HomeViewModel: ObservableObject {
     private static let trailerKey = "newAnimeTrailer"
 
     private static var trailersHidden: Bool {
-        let hidden = UserDefaults.standard.string(forKey: "home_section_hidden") ?? "aiGenerated"
+        let hidden = UserDefaults.standard.string(forKey: HomeSectionStorage.current.hiddenKey) ?? "aiGenerated"
         return hidden.split(separator: ",").contains(Substring(trailerKey))
     }
 

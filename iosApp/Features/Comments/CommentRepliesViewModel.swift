@@ -49,6 +49,7 @@ final class CommentRepliesViewModel: ObservableObject {
                 state = .loaded(snapshot.updatingComment(id: comment.id, with: updated))
             }
         } catch {
+            CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: commentViewModel.videoPageURL)
             commentViewModel.actionMessage = ErrorMessage.userFriendly(error)
         }
     }

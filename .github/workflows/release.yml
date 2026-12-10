@@ -29,29 +29,24 @@ permissions:
 jobs:
   release:
     name: Build IPA and publish release
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: macos-26
+    concurrency:
+      group: release-${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+      cancel-in-progress: false
+    env:
+      RELEASE_INPUT_VERSION: ${{ inputs.version }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          # Full history ensures `git archive HEAD` produces a complete
-          # source tree matching the commit being released.
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Resolve version and tag
+      - name: Validate release version, tag and checkout
         id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-            VERSION="${TAG#v}"
-          else
-            VERSION="${{ github.event.inputs.version }}"
-            TAG="v${VERSION}"
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Releasing version ${VERSION} as tag ${TAG}"
+        run: bash scripts/release/tag.sh check
 
       - name: Select Xcode 26.2
         run: sudo xcode-select -s /Applications/Xcode_26.2.app
@@ -90,6 +85,8 @@ jobs:
         run: xcodegen generate
 
       - name: Build unsigned device app
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           xcodebuild \
             -project Han1meViewer.xcodeproj \
@@ -102,13 +99,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build
 
       - name: Package unsigned IPA
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          VERSION="${{ steps.ver.outputs.version }}"
           APP_PATH="$(pwd)/build/Build/Products/Release-iphoneos/Han1meViewer.app"
           IPA_DIR="$(pwd)/build/ipa"
           mkdir -p "$IPA_DIR/Payload"
@@ -117,17 +115,25 @@ jobs:
           /usr/bin/zip -qry "Han1meViewer-${VERSION}-unsigned.ipa" Payload
 
       - name: Stage release assets
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          VERSION="${{ steps.ver.outputs.version }}"
           mkdir -p build/release
           cp "build/ipa/Han1meViewer-${VERSION}-unsigned.ipa" build/release/
           cp LICENSE build/release/LICENSE.txt
           ls -la build/release
 
+      - name: Ensure release tag points at the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_EXISTED: ${{ steps.ver.outputs.tag_existed }}
+        run: bash scripts/release/tag.sh ensure
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ steps.ver.outputs.sha }}
           name: Han1meViewer iOS ${{ steps.ver.outputs.version }}
           prerelease: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true' }}
           fail_on_unmatched_files: true

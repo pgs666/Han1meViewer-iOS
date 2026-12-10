@@ -52,18 +52,21 @@ struct WatchHistoryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let snapshot):
             if snapshot.items.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("暂无观看历史")
-                        .font(.headline)
-                    Text("打开视频详情后会自动记录到这里。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text("暂无观看历史")
+                            .font(.headline)
+                        Text("打开视频详情后会自动记录到这里。")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(snapshot.items) { item in
@@ -78,9 +81,8 @@ struct WatchHistoryView: View {
                         }
                     }
                     .onDelete { offsets in
-                        offsets
-                            .map { snapshot.items[$0].videoCode }
-                            .forEach { viewModel.delete(videoCode: $0) }
+                        let codes = offsets.map { snapshot.items[$0].videoCode }
+                        viewModel.delete(videoCodes: codes)
                     }
                 }
                 .listStyle(.insetGrouped)

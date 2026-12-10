@@ -20,10 +20,22 @@ enum CrashReporter {
             .joined(separator: "\n")
     }
 
+    static func latestReportSummaryAsync() async -> String? {
+        await Task.detached(priority: .utility) {
+            latestReportSummary()
+        }.value
+    }
+
     static func clearReports() {
         reportURLs().forEach { url in
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    static func clearReportsAsync() async {
+        await Task.detached(priority: .utility) {
+            clearReports()
+        }.value
     }
 
     private static func record(exception: NSException) {

@@ -9,22 +9,13 @@ final class UserPlaylistViewModel: PaginatedViewModel<UserPlaylistScreenSnapshot
         self.feature = feature
     }
 
-    override func executeLoad(page: Int32, appendingTo existingSnapshot: UserPlaylistScreenSnapshot?, generation: Int) async {
-        do {
-            let snapshot = try await feature.load(page: page)
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            if snapshot.authRequired {
-                setFailed(String(localized: "playlist.auth.required"))
-                return
-            }
-            let screenSnapshot = UserPlaylistScreenSnapshot(snapshot, appendingTo: existingSnapshot)
-            applyLoadResult(screenSnapshot)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            applyLoadError(error, appendingTo: existingSnapshot)
+    override func fetchPage(page: Int32, appendingTo existingSnapshot: UserPlaylistScreenSnapshot?) async throws -> UserPlaylistScreenSnapshot {
+        let snapshot = try await feature.load(page: page)
+        try Task.checkCancellation()
+        if snapshot.authRequired {
+            throw PaginationError.authenticationRequired(String(localized: "playlist.auth.required"))
         }
+        return UserPlaylistScreenSnapshot(snapshot, appendingTo: existingSnapshot)
     }
 }
 

@@ -14,6 +14,7 @@ final class WatchHistoryViewModel: ObservableObject {
 
     private let watchHistoryFeature: WatchHistoryFeature
     private var loadTask: Task<Void, Never>?
+    private var deleteQueueTask: Task<Void, Never>?
     private var requestGeneration = 0
 
     init(watchHistoryFeature: WatchHistoryFeature) {
@@ -22,6 +23,7 @@ final class WatchHistoryViewModel: ObservableObject {
 
     deinit {
         loadTask?.cancel()
+        deleteQueueTask?.cancel()
     }
 
     func loadIfNeeded() {
@@ -59,24 +61,42 @@ final class WatchHistoryViewModel: ObservableObject {
         state = .loaded(WatchHistoryScreenSnapshot(snapshot))
     }
 
-    func delete(videoCode: String) {
-        loadTask?.cancel()
+    func delete(videoCodes: [String]) {
+        guard !videoCodes.isEmpty else { return }
+        // Optimistically remove rows immediately so rapid swipes stay smooth.
+        if case .loaded(let existing) = state {
+            let removed = Set(videoCodes)
+            state = .loaded(WatchHistoryScreenSnapshot(items: existing.items.filter { !removed.contains($0.videoCode) }))
+        }
+        let previousTask = deleteQueueTask
+        let feature = watchHistoryFeature
         requestGeneration += 1
         let generation = requestGeneration
-        let feature = watchHistoryFeature
-        loadTask = Task { [weak self] in
-            guard let self else { return }
-            let snapshot = await Task.detached {
-                feature.delete(videoCode: videoCode)
+        deleteQueueTask = Task { [weak self] in
+            await previousTask?.value
+            let snapshot = await Task.detached(priority: .userInitiated) { () -> WatchHistorySnapshot in
+                var latest: WatchHistorySnapshot?
+                for code in videoCodes {
+                    latest = feature.delete(videoCode: code)
+                }
+                return latest ?? feature.loadRecent()
             }.value
-            guard !Task.isCancelled, generation == requestGeneration else { return }
-            state = .loaded(WatchHistoryScreenSnapshot(snapshot))
+            guard !Task.isCancelled, let self, generation == self.requestGeneration else { return }
+            self.state = .loaded(WatchHistoryScreenSnapshot(snapshot))
         }
+    }
+
+    func delete(videoCode: String) {
+        delete(videoCodes: [videoCode])
     }
 }
 
 struct WatchHistoryScreenSnapshot {
     let items: [WatchHistoryRow]
+
+    init(items: [WatchHistoryRow]) {
+        self.items = items
+    }
 
     init(_ snapshot: WatchHistorySnapshot) {
         let count = Int(snapshot.itemCount())

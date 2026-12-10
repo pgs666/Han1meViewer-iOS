@@ -70,19 +70,17 @@ enum VideoCardSurfaceMetrics {
 }
 
 private struct VideoCardSurfaceModifier: ViewModifier {
+    private static let cardBackground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .secondarySystemBackground
+            : .systemBackground
+    })
+
     func body(content: Content) -> some View {
         content
             .padding(VideoCardSurfaceMetrics.padding)
-            .background(cardBackground)
+            .background(Self.cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private var cardBackground: Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? .secondarySystemBackground
-                : .systemBackground
-        })
     }
 }
 

@@ -48,7 +48,10 @@ struct SearchView: View {
                 }
             }
             .onAppear {
-                viewModel.loadHistoryIfNeeded()
+                // Settings can clear history while this tab retains its model.
+                if case .idle = viewModel.state {
+                    viewModel.loadHistory()
+                }
                 consumeLaunchRequestIfNeeded()
             }
             .task {
@@ -67,9 +70,6 @@ struct SearchView: View {
                     initialFilters: viewModel.filters,
                     onApply: { filters in
                         viewModel.search(keyword: keyword, filters: filters)
-                    },
-                    onReset: {
-                        viewModel.resetFilters()
                     }
                 )
                 .presentationDragIndicator(.visible)
@@ -146,7 +146,7 @@ struct SearchView: View {
                             ForEach(viewModel.history) { item in
                                 Button {
                                     keyword = item.keyword
-                                    viewModel.restoreFromHistory(item)
+                                    viewModel.restoreFromHistory(item, catalog: catalog)
                                 } label: {
                                     HStack {
                                         Image(systemName: "clock.arrow.circlepath")

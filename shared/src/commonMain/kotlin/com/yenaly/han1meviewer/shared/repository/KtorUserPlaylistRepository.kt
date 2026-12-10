@@ -9,7 +9,6 @@ import com.yenaly.han1meviewer.shared.parser.HtmlParser
 import com.yenaly.han1meviewer.shared.session.KtorCookieBridge
 import com.yenaly.han1meviewer.shared.session.SessionStore
 import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -27,17 +26,17 @@ class KtorUserPlaylistRepository(
     private val parser: HtmlParser = KsoupHtmlParser(baseUrl),
     private val videoLanguageProvider: () -> String = { "zht" },
 ) : UserPlaylistRepository {
-    private val cookieBridge = KtorCookieBridge(sessionStore, baseUrl, videoLanguageProvider)
-    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies, isAlreadyLogin = cookieBridge::hasConfirmedLogin)
+    private val cookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
+    private val client: HttpClient = client ?: createHan1meHttpClient(saveCookies = cookieBridge::saveResponseCookies)
 
     override suspend fun getPlaylists(userId: String, page: Int): UserPlaylistPage {
         val response = client.get("$baseUrl/user/$userId/playlists") {
             header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
             header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             parameter("page", page)
-            cookieBridge.applyStoredCookies(this)
+            cookieBridge.applyStoredCookies(this, requireSession = true)
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
 
         val body = response.bodyAsText()
         return withContext(Dispatchers.Default) { parser.parseUserPlaylists(body, page) }
@@ -52,8 +51,8 @@ class KtorUserPlaylistRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/createPlaylist",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -64,7 +63,6 @@ class KtorUserPlaylistRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -82,7 +80,7 @@ class KtorUserPlaylistRepository(
             if ((e.error as? DomainError.Network)?.statusCode == 500) return
             throw e
         }
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to create playlist.")
     }
 
@@ -96,8 +94,8 @@ class KtorUserPlaylistRepository(
         val token = requireMutationCsrfToken(csrfToken)
 
         suspend fun submit(csrf: String): HttpResponse {
-            val cookieHeader = cookieBridge.storedCookieHeader()
-            return client.submitForm(
+            return client.submitSessionForm(
+                cookieBridge,
                 url = "$baseUrl/playlist/$listCode",
                 formParameters = parameters {
                     append("_token", csrf)
@@ -111,7 +109,6 @@ class KtorUserPlaylistRepository(
             ) {
                 header(HttpHeaders.UserAgent, HanimeNetworkDefaults.DEFAULT_USER_AGENT)
                 header("X-CSRF-TOKEN", csrf)
-                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
         }
 
@@ -120,7 +117,7 @@ class KtorUserPlaylistRepository(
             refreshToken = { fetchFreshCsrfTokenAt(client, cookieBridge, parser, baseUrl) },
             submit = ::submit,
         )
-        cookieBridge.saveResponseCookies(response)
+        cookieBridge.saveUnobservedCookies(response)
         requireSuccessfulMutation(response, "Failed to modify playlist.")
     }
 }

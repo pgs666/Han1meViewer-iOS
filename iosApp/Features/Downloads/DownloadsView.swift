@@ -24,7 +24,6 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("下载")
-        .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarOnAppear()
         .logScreen("Downloads")
     }
@@ -154,30 +153,36 @@ private struct DownloadRow: View {
     }
 
     private var fileSizeText: String {
-        let bytes: Int64
-        if item.isFinished,
-           let actualSize = try? item.localFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-           actualSize > 0 {
-            bytes = Int64(actualSize)
-        } else if item.totalBytes > 0 {
-            bytes = item.totalBytes
-        } else {
+        guard item.totalBytes > 0 else {
             return String(localized: "大小未知")
         }
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file)
     }
 }
 
 private struct DownloadCoverImage: View {
     let item: DownloadUIItem
+    @State private var localImage: UIImage?
 
     var body: some View {
-        if let image = UIImage(contentsOfFile: item.localCoverURL.path) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-        } else {
-            CachedRemoteImage(urlString: item.coverUrl, resizeWidth: 96)
+        Group {
+            if let image = localImage ?? DownloadCoverCache.shared.cachedImage(for: item.id) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                CachedRemoteImage(urlString: item.coverUrl, resizeWidth: 96)
+            }
+        }
+        .task(id: item.id) {
+            if let cached = DownloadCoverCache.shared.cachedImage(for: item.id) {
+                localImage = cached
+                return
+            }
+            localImage = await DownloadCoverCache.shared.loadFromDisk(
+                key: item.id,
+                url: item.localCoverURL
+            )
         }
     }
 }

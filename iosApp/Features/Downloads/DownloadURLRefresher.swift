@@ -22,6 +22,7 @@ final class DownloadURLRefresher {
         if let status, status == 403 || status == 404 || status == 410 {
             return true
         }
+        guard error.domain == NSURLErrorDomain else { return false }
         switch error.code {
         case NSURLErrorResourceUnavailable,
              NSURLErrorFileDoesNotExist,

@@ -1,0 +1,5 @@
+CREATE INDEX IF NOT EXISTS idx_watch_history_watched_at ON watch_history(watched_at_epoch_millis DESC);
+CREATE INDEX IF NOT EXISTS idx_search_history_searched_at ON search_history(searched_at_epoch_millis DESC);
+CREATE INDEX IF NOT EXISTS idx_search_history_keyword ON search_history(keyword);
+CREATE INDEX IF NOT EXISTS idx_download_added_at ON download(added_at_epoch_millis DESC);
+CREATE INDEX IF NOT EXISTS idx_session_cookie_expires_at ON session_cookie(expires_at_epoch_millis);

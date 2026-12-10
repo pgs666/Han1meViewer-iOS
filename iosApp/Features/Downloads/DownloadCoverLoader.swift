@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UIKit
 import Han1meShared
 
 enum DownloadRequestHeaders {
@@ -8,6 +9,47 @@ enum DownloadRequestHeaders {
     static func apply(to request: inout URLRequest) {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(AppDomain.currentHomeURL, forHTTPHeaderField: "Referer")
+    }
+}
+
+/// Thread-safe in-memory cache of decoded local download cover thumbnails so
+/// `DownloadsView` never performs synchronous disk I/O inside `body`.
+final class DownloadCoverCache {
+    static let shared = DownloadCoverCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 100
+        return c
+    }()
+
+    func cachedImage(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, for key: String) {
+        cache.setObject(image, forKey: key as NSString)
+    }
+
+    func remove(for key: String) {
+        cache.removeObject(forKey: key as NSString)
+    }
+
+    func loadFromDisk(key: String, url: URL) async -> UIImage? {
+        if let existing = cachedImage(for: key) {
+            return existing
+        }
+        let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: url),
+                  let image = UIImage(data: data) else {
+                return nil
+            }
+            return image
+        }.value
+        if let decoded {
+            store(decoded, for: key)
+        }
+        return decoded
     }
 }
 
@@ -25,6 +67,10 @@ final class DownloadCoverLoader {
               let coverUrl = item.coverUrl,
               let url = URL(string: coverUrl) else { return }
 
+        let destination = DownloadFileStore.coverURL(videoCode: item.videoCode, quality: item.quality)
+        let videoCode = item.videoCode
+        let quality = item.quality
+
         tasks[key] = Task { [weak self] in
             defer { self?.tasks[key] = nil }
             do {
@@ -36,20 +82,22 @@ final class DownloadCoverLoader {
                    !(200...299).contains(http.statusCode) {
                     throw URLError(.badServerResponse)
                 }
-                guard !data.isEmpty,
-                      CGImageSourceCreateWithData(data as CFData, nil) != nil,
-                      isStillPresent() else { return }
+                guard !data.isEmpty, isStillPresent() else { return }
 
-                try data.write(
-                    to: DownloadFileStore.coverURL(videoCode: item.videoCode, quality: item.quality),
-                    options: .atomic
-                )
-                AppLogger.log("download cover saved v=\(item.videoCode) q=\(item.quality)")
+                let savedImage = try await Task.detached(priority: .utility) { () -> UIImage? in
+                    guard CGImageSourceCreateWithData(data as CFData, nil) != nil else { return nil }
+                    try data.write(to: destination, options: .atomic)
+                    return UIImage(data: data)
+                }.value
+                guard let savedImage, !Task.isCancelled, isStillPresent() else { return }
+
+                DownloadCoverCache.shared.store(savedImage, for: key)
+                AppLogger.log("download cover saved v=\(videoCode) q=\(quality)")
                 onSaved()
             } catch is CancellationError {
                 return
             } catch {
-                AppLogger.log("download cover failed v=\(item.videoCode) q=\(item.quality): \(ErrorMessage.userFriendly(error))")
+                AppLogger.log("download cover failed v=\(videoCode) q=\(quality): errorCode=\((error as NSError).code)")
             }
         }
     }

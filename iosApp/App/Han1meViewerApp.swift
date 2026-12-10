@@ -11,7 +11,10 @@ struct Han1meViewerApp: App {
         baseUrl: AppDomain.currentBaseURL,
         homeUrl: AppDomain.currentHomeURL
     )
-    @StateObject private var tabBarVisibility = TabBarVisibilityController()
+    @StateObject private var homeTabBarVisibility = TabBarVisibilityController()
+    @StateObject private var followingTabBarVisibility = TabBarVisibilityController()
+    @StateObject private var mineTabBarVisibility = TabBarVisibilityController()
+    @StateObject private var searchTabBarVisibility = TabBarVisibilityController()
     @State private var selectedTab: MainTab = .home
     @State private var searchLaunchRequest: SearchLaunchRequest?
     @State private var deepLinkedVideo: DeepLinkedVideo?
@@ -46,7 +49,10 @@ struct Han1meViewerApp: App {
         case .home:      homeTabPopSignal = UUID()
         case .following: followingTabPopSignal = UUID()
         case .mine:      mineTabPopSignal = UUID()
-        case .search:    searchTabPopSignal = UUID()
+        case .search:
+            if #unavailable(iOS 26.0) {
+                searchTabPopSignal = UUID()
+            }
         }
     }
 
@@ -60,7 +66,6 @@ struct Han1meViewerApp: App {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Paint the entire scene, but let controls respect its safe areas.
                 .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-                .environment(\.tabBarVisibility, tabBarVisibility)
                 .environment(\.searchFeature, sharedEnvironment.searchFeature())
                 .onAppear {
                     DownloadManager.shared.configure(environment: sharedEnvironment)
@@ -82,6 +87,7 @@ struct Han1meViewerApp: App {
                             commentFeature: sharedEnvironment.commentFeature()
                         )
                     }
+                    .environment(\.tabBarVisibility, nil)
                     .presentationDragIndicator(.visible)
                 }
                 .modifier(
@@ -106,16 +112,19 @@ struct Han1meViewerApp: App {
         TabView(selection: tabSelection) {
             Tab("首页", systemImage: "house.fill", value: MainTab.home) {
                 HomeView(environment: sharedEnvironment)
+                    .environment(\.tabBarVisibility, homeTabBarVisibility)
                     .popsToRootWhen(signal: homeTabPopSignal)
             }
 
             Tab("关注", systemImage: "heart.fill", value: MainTab.following) {
                 FollowingView(environment: sharedEnvironment)
+                    .environment(\.tabBarVisibility, followingTabBarVisibility)
                     .popsToRootWhen(signal: followingTabPopSignal)
             }
 
             Tab("我的", systemImage: "person.crop.circle.fill", value: MainTab.mine) {
                 MineView(environment: sharedEnvironment)
+                    .environment(\.tabBarVisibility, mineTabBarVisibility)
                     .popsToRootWhen(signal: mineTabPopSignal)
             }
 
@@ -126,6 +135,7 @@ struct Han1meViewerApp: App {
                 // search-field layout (the search box renders wrong). The
                 // search tab rarely needs the tap-to-pop behaviour anyway.
                 SearchView(environment: sharedEnvironment, launchRequest: $searchLaunchRequest)
+                    .environment(\.tabBarVisibility, searchTabBarVisibility)
             }
         }
         .tint(.red)
@@ -137,6 +147,7 @@ struct Han1meViewerApp: App {
     private var legacyTabView: some View {
         TabView(selection: tabSelection) {
             HomeView(environment: sharedEnvironment)
+                .environment(\.tabBarVisibility, homeTabBarVisibility)
                 .popsToRootWhen(signal: homeTabPopSignal)
                 .tabItem {
                     Label("首页", systemImage: "house")
@@ -144,6 +155,7 @@ struct Han1meViewerApp: App {
                 .tag(MainTab.home)
 
             FollowingView(environment: sharedEnvironment)
+                .environment(\.tabBarVisibility, followingTabBarVisibility)
                 .popsToRootWhen(signal: followingTabPopSignal)
                 .tabItem {
                     Label("关注", systemImage: "heart")
@@ -151,6 +163,7 @@ struct Han1meViewerApp: App {
                 .tag(MainTab.following)
 
             MineView(environment: sharedEnvironment)
+                .environment(\.tabBarVisibility, mineTabBarVisibility)
                 .popsToRootWhen(signal: mineTabPopSignal)
                 .tabItem {
                     Label("我的", systemImage: "person.crop.circle")
@@ -158,6 +171,7 @@ struct Han1meViewerApp: App {
                 .tag(MainTab.mine)
 
             SearchView(environment: sharedEnvironment, launchRequest: $searchLaunchRequest)
+                .environment(\.tabBarVisibility, searchTabBarVisibility)
                 .popsToRootWhen(signal: searchTabPopSignal)
                 .tabItem {
                     Label("搜索", systemImage: "magnifyingglass")

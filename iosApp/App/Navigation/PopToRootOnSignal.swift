@@ -38,11 +38,30 @@ final class PopToRootViewController: UIViewController {
     }
 
     private var navigationControllerInChain: UINavigationController? {
+        // 1. Check ancestors first (if attached inside a NavigationStack).
         var node: UIViewController? = parent ?? self
         while let v = node {
             if let nav = v as? UINavigationController { return nav }
             if let nav = v.navigationController { return nav }
             node = v.parent
+        }
+
+        // 2. When attached outside a tab's root view (as `.popsToRootWhen` is
+        // on HomeView / FollowingView / MineView / SearchView), SwiftUI places
+        // the tab's UINavigationController as a sibling/descendant under the
+        // tab hosting controller. BFS downward from our parent to locate it.
+        guard let root = parent else { return nil }
+        var queue = root.children.filter { $0 !== self }
+        var index = 0
+        while index < queue.count {
+            let current = queue[index]
+            index += 1
+            if let nav = current as? UINavigationController {
+                return nav
+            }
+            if !current.children.isEmpty {
+                queue.append(contentsOf: current.children)
+            }
         }
         return nil
     }

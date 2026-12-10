@@ -16,6 +16,7 @@ class WebLoginFeature(
     private val homeRepository: HomeRepository,
     private val onSessionCleared: () -> Unit = {},
     private val siteDomain: String = "hanime1.me",
+    private val onUserIdResolved: (String) -> Unit = {},
 ) {
     @Throws(Exception::class)
     suspend fun importCookieHeader(cookieHeader: String, domain: String): AuthSnapshot {
@@ -71,6 +72,7 @@ class WebLoginFeature(
             isLoggedIn = true,
             message = "Web login confirmed",
             username = snapshot.username,
+            avatarUrl = snapshot.avatarUrl,
         )
     }
 
@@ -94,12 +96,15 @@ class WebLoginFeature(
             if (error is CancellationException) throw error
             if (error.shouldClearSession()) {
                 clearSession()
+                return AuthSnapshot(
+                    isLoggedIn = false,
+                    message = error.message ?: "Login session expired",
+                    username = null,
+                )
             }
-            AuthSnapshot(
-                isLoggedIn = false,
-                message = error.message ?: "Login session could not be verified",
-                username = null,
-            )
+            // Rethrow transient / Cloudflare / IP-block errors so callers can
+            // trigger challenge recovery or preserve cached account UI.
+            throw error
         }
     }
 
@@ -118,8 +123,12 @@ class WebLoginFeature(
     }
 
     private suspend fun verifyCurrentSession(): AuthSnapshot {
-        val homePage = homeRepository.getHomePage()
-        val isLoggedIn = !homePage.userId.isNullOrBlank()
+        val homePage = homeRepository.getHomePage(requireSession = true)
+        val userId = homePage.userId?.takeIf { it.isNotBlank() }
+        val isLoggedIn = userId != null
+        if (userId != null) {
+            onUserIdResolved(userId)
+        }
         return AuthSnapshot(
             isLoggedIn = isLoggedIn,
             message = if (isLoggedIn) {
@@ -128,6 +137,7 @@ class WebLoginFeature(
                 "Login session expired"
             },
             username = homePage.username,
+            avatarUrl = homePage.avatarUrl,
         )
     }
 
@@ -202,4 +212,5 @@ data class AuthSnapshot(
     val isLoggedIn: Boolean,
     val message: String,
     val username: String?,
+    val avatarUrl: String? = null,
 )

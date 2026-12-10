@@ -15,7 +15,7 @@ struct KSPlayerLifecycleModifier: ViewModifier {
             .onAppear(perform: onAppear)
             .onDisappear(perform: onDisappear)
             .onValueChange(of: isWaitingForPlayback, perform: onWaitingChanged)
-            .onReceive(volumeObserver.$changeTick) { _ in
+            .onReceive(volumeObserver.$changeTick.dropFirst()) { _ in
                 onPhysicalVolumeChanged()
             }
     }

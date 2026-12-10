@@ -25,26 +25,85 @@ final class PopEnablerViewController: UIViewController {
     // Retained so the recognizer's weak `delegate` doesn't dangle.
     let popDelegate = PopGestureDelegate()
 
+    private weak var installedNavController: UINavigationController?
+    private weak var previousDelegate: UIGestureRecognizerDelegate?
+    private var previousIsEnabled: Bool?
+    private var didSavePreviousState = false
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        applyOnce()
+        applyIfNeeded()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        applyOnce()
+        if installedNavController == nil {
+            applyIfNeeded()
+        }
     }
 
-    private func applyOnce() {
-        guard let nav = navigationControllerInChain else { return }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        restoreIfOwned()
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil {
+            restoreIfOwned()
+        }
+    }
+
+    private func applyIfNeeded() {
+        guard let nav = navigationControllerInChain,
+              let recognizer = nav.interactivePopGestureRecognizer else { return }
+
+        if installedNavController !== nav {
+            restoreIfOwned()
+            installedNavController = nav
+            if recognizer.delegate !== popDelegate {
+                previousDelegate = recognizer.delegate
+                previousIsEnabled = recognizer.isEnabled
+                didSavePreviousState = true
+            }
+        }
+
         popDelegate.navigationController = nav
-        nav.interactivePopGestureRecognizer?.isEnabled = true
+        if !recognizer.isEnabled {
+            recognizer.isEnabled = true
+        }
         // Install our own delegate (NOT nil). It allows the player's
         // full-area SwiftUI gesture to coexist with edge-pop, but keeps
-        // UIScrollView pan gestures exclusive. The latter is important for
-        // page-style TabView, whose underlying paging scroll view would
-        // otherwise move at the same time as the navigation transition.
-        nav.interactivePopGestureRecognizer?.delegate = popDelegate
+        // UIScrollView pan gestures exclusive.
+        if recognizer.delegate !== popDelegate {
+            recognizer.delegate = popDelegate
+        }
+    }
+
+    private func restoreIfOwned() {
+        guard let nav = installedNavController,
+              let recognizer = nav.interactivePopGestureRecognizer else {
+            installedNavController = nil
+            didSavePreviousState = false
+            return
+        }
+        // Only restore when our delegate is still active; if a newly pushed
+        // child screen already took over, leave the child's delegate intact.
+        if recognizer.delegate === popDelegate {
+            if didSavePreviousState {
+                recognizer.delegate = previousDelegate
+                if let previousIsEnabled {
+                    recognizer.isEnabled = previousIsEnabled
+                }
+            } else {
+                recognizer.delegate = nil
+                recognizer.isEnabled = nav.viewControllers.count > 1
+            }
+        }
+        installedNavController = nil
+        previousDelegate = nil
+        previousIsEnabled = nil
+        didSavePreviousState = false
     }
 
     private var navigationControllerInChain: UINavigationController? {
@@ -110,7 +169,7 @@ struct PagerEdgePopPriorityBridge: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: CoordinatorView, context: Context) {
-        uiView.scheduleConfiguration()
+        uiView.scheduleConfigurationIfNeeded()
     }
 
     final class CoordinatorView: UIView {
@@ -127,6 +186,11 @@ struct PagerEdgePopPriorityBridge: UIViewRepresentable {
         override func didMoveToSuperview() {
             super.didMoveToSuperview()
             remainingRetries = 12
+            scheduleConfiguration()
+        }
+
+        func scheduleConfigurationIfNeeded() {
+            guard configuredPagingRecognizers.isEmpty else { return }
             scheduleConfiguration()
         }
 

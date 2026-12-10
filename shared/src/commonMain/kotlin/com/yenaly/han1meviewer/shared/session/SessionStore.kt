@@ -7,4 +7,5 @@ interface SessionStore {
     suspend fun saveCookies(cookies: List<SessionCookie>)
     suspend fun clear()
     suspend fun clearLoginCookies(domain: String)
+    suspend fun clearCookiesByName(domain: String, name: String)
 }

@@ -19,6 +19,7 @@ final class VideoDetailViewModel: ObservableObject {
     private var loadingVideoCode: String?
     private var loadTask: Task<Void, Never>?
     private var lastSavedPlaybackMillis: Int64?
+    private let playbackPersistQueue = DispatchQueue(label: "com.han1me.watch-history-persist")
 
     init(videoFeature: VideoFeature) {
         self.videoFeature = videoFeature
@@ -47,13 +48,19 @@ final class VideoDetailViewModel: ObservableObject {
 
     func refresh(videoCode: String) async {
         loadTask?.cancel()
-        loadedVideoCode = nil
-        lastSavedPlaybackMillis = nil
+        let keepExistingLoaded: Bool
+        if case .loaded = state, loadedVideoCode == videoCode {
+            keepExistingLoaded = true
+        } else {
+            keepExistingLoaded = false
+            loadedVideoCode = nil
+            lastSavedPlaybackMillis = nil
+        }
         loadingVideoCode = videoCode
-        await loadVideo(videoCode: videoCode)
+        await loadVideo(videoCode: videoCode, preserveLoadedOnFailure: keepExistingLoaded)
     }
 
-    private func loadVideo(videoCode: String) async {
+    private func loadVideo(videoCode: String, preserveLoadedOnFailure: Bool = false) async {
         defer {
             if loadingVideoCode == videoCode {
                 loadingVideoCode = nil
@@ -61,7 +68,7 @@ final class VideoDetailViewModel: ObservableObject {
         }
 
         do {
-            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare {
+            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare(challengeURL: AppDomain.videoPageURL(code: videoCode)) {
                 try await self.videoFeature.loadVideo(videoCode: videoCode)
             }
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
@@ -72,19 +79,31 @@ final class VideoDetailViewModel: ObservableObject {
             return
         } catch {
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
-            AppLogger.log("video load failed v=\(videoCode): \(ErrorMessage.userFriendly(error))")
-            state = .failed(ErrorMessage.userFriendly(error))
+            AppLogger.log("video load failed v=\(videoCode): errorCode=\((error as NSError).code)")
+            let message = ErrorMessage.userFriendly(error)
+            if preserveLoadedOnFailure, case .loaded = state {
+                actionMessage = VideoActionMessage(message: message, kind: .failure)
+            } else {
+                state = .failed(message)
+            }
         }
     }
 
-    func recordPlaybackPosition(seconds: TimeInterval) {
+    func recordPlaybackPosition(seconds: TimeInterval, force: Bool = false) {
         guard case .loaded(let snapshot) = state else { return }
         let millis = Int64(max(0, seconds) * 1000)
+        if !force, millis > 0, let last = lastSavedPlaybackMillis, abs(millis - last) < 5_000 {
+            return
+        }
         lastSavedPlaybackMillis = millis
-        videoFeature.recordPlaybackPosition(
-            videoCode: snapshot.videoCode,
-            playbackPositionMillis: millis
-        )
+        let feature = videoFeature
+        let code = snapshot.videoCode
+        playbackPersistQueue.async {
+            feature.recordPlaybackPosition(
+                videoCode: code,
+                playbackPositionMillis: millis
+            )
+        }
     }
 
     func isActionRunning(_ id: String) -> Bool {
@@ -186,8 +205,9 @@ final class VideoDetailViewModel: ObservableObject {
                 try await operation()
                 AppLogger.log("action ok id=\(id)")
             } catch {
-                AppLogger.log("action failed id=\(id): \(ErrorMessage.userFriendly(error))")
-                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
+                AppLogger.log("action failed id=\(id): errorCode=\((error as NSError).code)")
+                let challengeURL = loadedVideoCode.flatMap { AppDomain.videoPageURL(code: $0) }
+                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: challengeURL)
                 actionMessage = VideoActionMessage(message: ErrorMessage.userFriendly(error), kind: .failure)
             }
         }

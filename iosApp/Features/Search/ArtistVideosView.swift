@@ -61,7 +61,7 @@ struct ArtistVideosView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .hidesTabBarOnAppear()
-            .logScreen("VideoGrid \(title)")
+            .logScreen("VideoGrid")
             .onAppear {
                 guard !didStartLoading else { return }
                 didStartLoading = true
@@ -78,7 +78,12 @@ struct ArtistVideosView: View {
         case .keyword(let keyword):
             viewModel.search(keyword: keyword, recordHistory: false)
         case .homeSection(let request):
-            viewModel.openHomeSection(request, catalog: SearchOptionCatalog.shared)
+            Task {
+                let catalog = await Task.detached(priority: .userInitiated) {
+                    SearchOptionCatalog.shared
+                }.value
+                viewModel.openHomeSection(request, catalog: catalog)
+            }
         }
     }
 

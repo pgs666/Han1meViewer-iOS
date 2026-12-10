@@ -2,6 +2,7 @@ import Foundation
 
 enum ErrorMessage {
     static func userFriendly(_ error: Error) -> String {
+        if let challenge = error as? CloudflareChallengeFailure { return challenge.reason }
         // Prefer the stable code token the KMP DomainException carries; it's
         // immune to translatable-text changes. `display` strips the token.
         let display = DomainErrorCode.displayMessage(of: error)
@@ -15,7 +16,7 @@ enum ErrorMessage {
             switch code {
             case "ip_blocked":
                 return String(localized: "error.ip_blocked")
-            case "cloudflare", "network:403":
+            case "cloudflare":
                 return String(localized: "error.cloudflare")
             case "auth":
                 let base = display.isEmpty ? String(localized: "error.generic") : display
@@ -35,7 +36,7 @@ enum ErrorMessage {
         if lowercased.contains("timed out") || lowercased.contains("timeout") {
             return String(localized: "error.timeout")
         }
-        if lowercased.contains("cloudflare") || lowercased.contains("forbidden") {
+        if lowercased.contains("cloudflare") || lowercased.contains("cf-mitigated") {
             return String(localized: "error.cloudflare")
         }
         if lowercased.contains("could not connect") || lowercased.contains("network") || lowercased.contains("offline") {

@@ -37,6 +37,22 @@ struct FollowingView: View {
                 .refreshable {
                     await viewModel.refresh()
                 }
+                .navigationDestination(
+                    isPresented: Binding(
+                        get: { pushedArtist != nil },
+                        set: { if !$0 { pushedArtist = nil } }
+                    )
+                ) {
+                    if let pushedArtist {
+                        ArtistVideosView(
+                            title: pushedArtist.name,
+                            mode: .subscribedArtist(pushedArtist.name),
+                            searchFeature: searchFeature,
+                            videoFeature: videoFeature,
+                            commentFeature: commentFeature
+                        )
+                    }
+                }
         }
         .task {
             viewModel.loadIfNeeded()
@@ -101,7 +117,7 @@ struct FollowingView: View {
                             .padding(.vertical, 4)
                         } else {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 14) {
+                                LazyHStack(spacing: 14) {
                                     ForEach(snapshot.artists) { artist in
                                         Button {
                                             pushedArtist = artist
@@ -164,22 +180,6 @@ struct FollowingView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationDestination(
-                isPresented: Binding(
-                    get: { pushedArtist != nil },
-                    set: { if !$0 { pushedArtist = nil } }
-                )
-            ) {
-                if let pushedArtist {
-                    ArtistVideosView(
-                        title: pushedArtist.name,
-                        mode: .subscribedArtist(pushedArtist.name),
-                        searchFeature: searchFeature,
-                        videoFeature: videoFeature,
-                        commentFeature: commentFeature
-                    )
-                }
-            }
         }
     }
 

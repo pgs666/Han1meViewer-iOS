@@ -526,11 +526,12 @@ class KsoupHtmlParser internal constructor(
     }
 
     private fun Element.toNormalHanimeInfo(): HanimeInfo? {
-        val title = selectFirst("div.title, h4.video-title")?.text()?.trim()
-        val coverUrl = select("img").getOrNull(0)?.absUrl("src")?.ifBlank { select("img").getOrNull(0)?.attr("src") }
-        val detailUrl = select("a").getOrNull(0)?.absUrl("href")?.ifBlank { select("a").getOrNull(0)?.attr("href") }
-        val videoCode = detailUrl?.toVideoCode()
-        if (title == null || coverUrl == null || videoCode == null) return null
+        val title = selectFirst("div.title, h4.video-title")?.text()?.trim() ?: return null
+        val img = selectFirst("img")
+        val coverUrl = img?.absUrl("src")?.ifBlank { img.attr("src") } ?: return null
+        val link = selectFirst("a")
+        val detailUrl = link?.absUrl("href")?.ifBlank { link.attr("href") } ?: return null
+        val videoCode = detailUrl.toVideoCode() ?: return null
 
         val durationAndViews = select("div[class^=thumb-container]")
         val artistUploadParts = select("div.subtitle a, div.video-meta-data a").toSubtitleMetadataParts()
@@ -551,10 +552,10 @@ class KsoupHtmlParser internal constructor(
 
     private fun Element.toSimplifiedHanimeInfo(): HanimeInfo? {
         val detailUrl = absUrl("href").ifBlank { attr("href") }
-        val videoCode = detailUrl.toVideoCode()
-        val coverUrl = selectFirst("img")?.absUrl("src")?.ifBlank { selectFirst("img")?.attr("src") }
-        val title = selectFirst("div.home-rows-videos-title, div[class$=title]")?.text()
-        if (videoCode == null || coverUrl == null || title == null) return null
+        val videoCode = detailUrl.toVideoCode() ?: return null
+        val img = selectFirst("img")
+        val coverUrl = img?.absUrl("src")?.ifBlank { img.attr("src") } ?: return null
+        val title = selectFirst("div.home-rows-videos-title, div[class$=title]")?.text() ?: return null
         return HanimeInfo(
             title = title,
             videoCode = videoCode,
@@ -601,8 +602,8 @@ class KsoupHtmlParser internal constructor(
         isChildComment: Boolean,
         postElement: Element? = this,
     ): VideoComment? {
-        val avatarUrl = selectFirst("img")?.absUrl("src")
-            ?.ifBlank { selectFirst("img")?.attr("src") }
+        val avatarImg = selectFirst("img")
+        val avatarUrl = avatarImg?.absUrl("src")?.ifBlank { avatarImg.attr("src") }
             ?: return null
         val textClass = getElementsByClass("comment-index-text")
         val nameAndDateClass = textClass.firstOrNull()
@@ -612,20 +613,18 @@ class KsoupHtmlParser internal constructor(
             ?: return null
         val content = textClass.getOrNull(1)?.text()?.trim()?.takeIf { it.isNotBlank() }
             ?: return null
-        val commentLikesCount = postElement
-            ?.selectFirst("input[name=comment-likes-count]")
-            ?.attr("value")
-            ?.toIntOrNull()
-        val commentLikesSum = postElement
-            ?.selectFirst("input[name=comment-likes-sum]")
-            ?.attr("value")
-            ?.toIntOrNull()
-        // Mirror Android: thumbUp comes from the 2nd `span[style]`'s text in
-        // the like form. For top-level comments that lives under
-        // `#comment-like-form-wrapper`; for replies the post element itself
-        // holds the spans (no wrapper). Fall back to the hidden likes-sum /
-        // likes-count inputs only when the span isn't a parseable number
-        // (iOS-only robustness; the original uses the span text directly).
+
+        // Collect all named inputs in a single pass instead of 7 separate subtree scans.
+        val inputs = buildMap<String, String> {
+            postElement?.select("input[name]")?.forEach { input ->
+                val name = input.attr("name")
+                if (name.isNotEmpty() && !containsKey(name)) {
+                    put(name, input.attr("value"))
+                }
+            }
+        }
+        val commentLikesCount = inputs["comment-likes-count"]?.toIntOrNull()
+        val commentLikesSum = inputs["comment-likes-sum"]?.toIntOrNull()
         val likeFormWrapper = postElement?.selectFirst("#comment-like-form-wrapper") ?: postElement
         val spanThumbUp = likeFormWrapper
             ?.select("span[style]")
@@ -637,9 +636,9 @@ class KsoupHtmlParser internal constructor(
             ?.id()
             ?.substringAfterLast("-")
             ?.takeIf { it.isNotBlank() }
-        val replyCount = COMMENT_COUNT_REGEX.find(select("div.load-replies-btn").text())
-            ?.value
-            ?.toIntOrNull()
+        val loadRepliesBtn = if (isChildComment) null else selectFirst("div.load-replies-btn, div[class^=load-replies-btn]")
+        val replyCount = loadRepliesBtn?.text()?.let { COMMENT_COUNT_REGEX.find(it)?.value?.toIntOrNull() }
+        val reportBtn = selectFirst("span.report-btn")
 
         return VideoComment(
             avatarUrl = avatarUrl,
@@ -648,21 +647,21 @@ class KsoupHtmlParser internal constructor(
             content = content,
             thumbUp = thumbUp,
             isChildComment = isChildComment,
-            hasMoreReplies = !isChildComment && selectFirst("div[class^=load-replies-btn]") != null,
+            hasMoreReplies = loadRepliesBtn != null,
             replyCount = replyCount,
             id = id,
             post = VideoCommentPost(
-                foreignId = postElement?.selectFirst("input[name=foreign_id]")?.attr("value")?.takeIf { it.isNotBlank() },
-                isPositive = postElement?.selectFirst("input[name=is_positive]")?.attr("value") == "1",
-                likeUserId = postElement?.selectFirst("input[name=comment-like-user-id]")?.attr("value")?.takeIf { it.isNotBlank() },
+                foreignId = inputs["foreign_id"]?.takeIf { it.isNotBlank() },
+                isPositive = inputs["is_positive"] == "1",
+                likeUserId = inputs["comment-like-user-id"]?.takeIf { it.isNotBlank() },
                 commentLikesCount = commentLikesCount,
                 commentLikesSum = commentLikesSum,
-                likeCommentStatus = postElement?.selectFirst("input[name=like-comment-status]")?.attr("value") == "1",
-                unlikeCommentStatus = postElement?.selectFirst("input[name=unlike-comment-status]")?.attr("value") == "1",
+                likeCommentStatus = inputs["like-comment-status"] == "1",
+                unlikeCommentStatus = inputs["unlike-comment-status"] == "1",
             ),
             redirectUrl = "",
-            reportableId = selectFirst("span.report-btn")?.attr("data-reportable-id")?.takeIf { it.isNotBlank() },
-            reportableType = selectFirst("span.report-btn")?.attr("data-reportable-type")?.takeIf { it.isNotBlank() },
+            reportableId = reportBtn?.attr("data-reportable-id")?.takeIf { it.isNotBlank() },
+            reportableType = reportBtn?.attr("data-reportable-type")?.takeIf { it.isNotBlank() },
         )
     }
 

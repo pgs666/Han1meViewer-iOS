@@ -41,6 +41,7 @@ struct MineView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .disabled(viewModel.isCheckingLogin)
                     } else {
                         NavigationLink {
                             LoginView(
@@ -126,6 +127,9 @@ struct MineView: View {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                        CloudflareVerifyButton(errorMessage: message)
+                        Button("重试") { viewModel.refreshLoginState(force: true) }
+                            .disabled(viewModel.isCheckingLogin)
                     }
                 }
             }
@@ -133,9 +137,6 @@ struct MineView: View {
             .logScreen("Mine")
             .task {
                 viewModel.refreshLoginState()
-            }
-            .onDisappear {
-                viewModel.cancelSessionRefresh()
             }
             .alert(item: $activeAlert) { alert in
                 switch alert {
@@ -168,6 +169,9 @@ struct MineView: View {
                     )
                 }
             }
+        }
+        .onDisappear {
+            viewModel.cancelSessionRefresh()
         }
     }
 

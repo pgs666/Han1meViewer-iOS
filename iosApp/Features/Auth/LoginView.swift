@@ -23,8 +23,12 @@ struct LoginView: View {
                 webLoginFeature: webLoginFeature,
                 status: $status,
                 onLoginSuccess: {
-                    onLoginSuccess()
+                    let callback = onLoginSuccess
                     dismiss()
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        callback()
+                    }
                 }
             )
         }

@@ -25,54 +25,63 @@ final class UserVideoListViewModel: PaginatedViewModel<UserVideoListScreenSnapsh
         self.removeVideo = nil
     }
 
+    deinit {
+        mutationTask?.cancel()
+    }
+
     var canRemoveItems: Bool {
         removeVideo != nil
     }
 
     func delete(at offsets: IndexSet) {
         guard let removeVideo else { return }
-        guard case .loaded(let snapshot) = state else { return }
+        switch state {
+        case .loaded(let snapshot):
+            let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            state = .loaded(snapshot.removing(videoCodes: videoCodes))
+            enqueueDeletes(videoCodes: videoCodes, removeVideo: removeVideo)
+        case .loadingMore(let snapshot):
+            let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            state = .loadingMore(snapshot.removing(videoCodes: videoCodes))
+            enqueueDeletes(videoCodes: videoCodes, removeVideo: removeVideo)
+        case .idle, .loading, .failed:
+            return
+        }
+    }
 
-        let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
-        state = .loaded(snapshot.removing(videoCodes: videoCodes))
+    private func enqueueDeletes(
+        videoCodes: [String],
+        removeVideo: @escaping (String) async throws -> UserVideoListMutationSnapshot
+    ) {
+        guard !videoCodes.isEmpty else { return }
         actionErrorMessage = nil
-
-        mutationTask?.cancel()
+        let previousTask = mutationTask
         mutationTask = Task { [weak self] in
-            guard let self else { return }
+            await previousTask?.value
+            guard !Task.isCancelled else { return }
             do {
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    for videoCode in videoCodes {
-                        group.addTask {
-                            _ = try await removeVideo(videoCode)
-                        }
-                    }
-                    try await group.waitForAll()
+                for videoCode in videoCodes {
+                    try Task.checkCancellation()
+                    _ = try await removeVideo(videoCode)
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard let self, !Task.isCancelled else { return }
                 CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
-                actionErrorMessage = ErrorMessage.userFriendly(error)
-                load()
+                self.actionErrorMessage = ErrorMessage.userFriendly(error)
+                self.load()
             }
         }
     }
 
-    override func executeLoad(page: Int32, appendingTo existingSnapshot: UserVideoListScreenSnapshot?, generation: Int) async {
-        do {
-            let snapshot = try await loadPage(page)
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            if snapshot.authRequired {
-                setFailed(String(localized: "user_list.auth.required"))
-                return
-            }
-            let screenSnapshot = UserVideoListScreenSnapshot(snapshot, appendingTo: existingSnapshot)
-            applyLoadResult(screenSnapshot)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, generation == currentGeneration else { return }
-            applyLoadError(error, appendingTo: existingSnapshot)
+    override func fetchPage(page: Int32, appendingTo existingSnapshot: UserVideoListScreenSnapshot?) async throws -> UserVideoListScreenSnapshot {
+        let snapshot = try await loadPage(page)
+        try Task.checkCancellation()
+        if snapshot.authRequired {
+            throw PaginationError.authenticationRequired(String(localized: "user_list.auth.required"))
         }
+        return UserVideoListScreenSnapshot(snapshot, appendingTo: existingSnapshot)
     }
 }
 
