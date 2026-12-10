@@ -85,7 +85,15 @@ final class MineViewModel: ObservableObject {
                     isLoggedIn = true
                     needsReLogin = false
                     AppLogger.log("login check: logged in")
-                    await loadProfile(generation: generation)
+                    if session.username != nil || session.avatarUrl != nil {
+                        profile = MineProfileSnapshot(
+                            username: session.username ?? profile.username,
+                            avatarUrl: session.avatarUrl ?? profile.avatarUrl
+                        )
+                        persistProfile()
+                    } else {
+                        await loadProfile(generation: generation)
+                    }
                 } else {
                     // Session gone. If we previously thought we were logged
                     // in, surface the in-card re-login hint instead of a

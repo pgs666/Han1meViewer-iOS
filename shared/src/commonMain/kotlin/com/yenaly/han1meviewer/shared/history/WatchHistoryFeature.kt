@@ -52,7 +52,7 @@ class WatchHistoryFeature(
 
     fun clear(): WatchHistorySnapshot {
         store.clear()
-        return loadRecent()
+        return WatchHistorySnapshot(emptyList())
     }
 
     private companion object {

@@ -7,6 +7,8 @@ CREATE TABLE watch_history (
     release_date_epoch_millis INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE INDEX IF NOT EXISTS idx_watch_history_watched_at ON watch_history(watched_at_epoch_millis DESC);
+
 selectRecent:
 SELECT *
 FROM watch_history

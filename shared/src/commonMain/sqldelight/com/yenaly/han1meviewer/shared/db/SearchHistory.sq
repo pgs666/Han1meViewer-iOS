@@ -6,6 +6,9 @@ CREATE TABLE search_history (
     searched_at_epoch_millis INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_search_history_searched_at ON search_history(searched_at_epoch_millis DESC);
+CREATE INDEX IF NOT EXISTS idx_search_history_keyword ON search_history(keyword);
+
 selectRecent:
 SELECT *
 FROM search_history

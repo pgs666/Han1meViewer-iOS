@@ -8,6 +8,9 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
 object SetCookieParser {
+    private val COMBINED_SET_COOKIE_SPLIT_REGEX = Regex(""", (?=[A-Za-z0-9!#$%&'*+\-.^_`|~]+=)""")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     fun parseAll(headers: List<String>, fallbackDomain: String, defaultPath: String = "/"): List<SessionCookie> {
         return headers
             .flatMap { it.splitCombinedSetCookies() }
@@ -28,7 +31,7 @@ object SetCookieParser {
      */
     private fun String.splitCombinedSetCookies(): List<String> {
         if (isEmpty()) return emptyList()
-        return split(Regex(""", (?=[A-Za-z0-9!#$%&'*+\-.^_`|~]+=)"""))
+        return split(COMBINED_SET_COOKIE_SPLIT_REGEX)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
     }
@@ -66,7 +69,7 @@ object SetCookieParser {
     }
 
     private fun parseExpiresMillis(value: String): Long? {
-        val parts = value.replace(",", "").split(Regex("\\s+")).filter { it.isNotBlank() }
+        val parts = value.replace(",", "").split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         val offset = if (parts.firstOrNull()?.all { it.isLetter() } == true) 1 else 0
         val day = parts.getOrNull(offset)?.toIntOrNull() ?: return null
         val month = parts.getOrNull(offset + 1)?.toMonth() ?: return null

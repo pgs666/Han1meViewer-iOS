@@ -300,6 +300,7 @@ struct SettingsView: View {
             }
             .onValueChange(of: maxConcurrentDownloads) { newValue in
                 environment.preferences().maxConcurrentDownloads.set(value: Int32(newValue))
+                DownloadManager.shared.notifyConcurrencySettingChanged()
             }
             Text("同时进行的下载任务数量上限，超出的会排队等待。")
                 .font(.caption)

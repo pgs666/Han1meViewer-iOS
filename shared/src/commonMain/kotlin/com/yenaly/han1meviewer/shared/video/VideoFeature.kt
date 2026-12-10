@@ -4,6 +4,8 @@ import com.yenaly.han1meviewer.shared.history.WatchHistoryStore
 import com.yenaly.han1meviewer.shared.model.HanimeItemType
 import com.yenaly.han1meviewer.shared.repository.VideoRepository
 import com.yenaly.han1meviewer.shared.util.currentEpochMillis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.serialization.Serializable
 
@@ -16,24 +18,22 @@ class VideoFeature(
         val video = repository.getVideo(videoCode)
         val defaultSource = video.sources.firstOrNull { source -> source.isDefault }
             ?: video.sources.firstOrNull()
-        val playbackPositionMillis = watchHistoryStore
-            ?.find(video.videoCode)
-            ?.playbackPositionMillis
-            ?: 0L
-
         val releaseDateMillis = video.uploadTime
             ?.atStartOfDayIn(kotlinx.datetime.TimeZone.UTC)
             ?.toEpochMilliseconds()
             ?: 0L
 
-        watchHistoryStore?.record(
-            videoCode = video.videoCode,
-            title = video.title.ifBlank { "Untitled" },
-            coverUrl = video.coverUrl,
-            watchedAtEpochMillis = currentEpochMillis(),
-            playbackPositionMillis = playbackPositionMillis,
-            releaseDateEpochMillis = releaseDateMillis,
-        )
+        val playbackPositionMillis = watchHistoryStore?.let { store ->
+            withContext(Dispatchers.Default) {
+                store.recordAndGetPlaybackPosition(
+                    videoCode = video.videoCode,
+                    title = video.title.ifBlank { "Untitled" },
+                    coverUrl = video.coverUrl,
+                    watchedAtEpochMillis = currentEpochMillis(),
+                    releaseDateEpochMillis = releaseDateMillis,
+                )
+            }
+        } ?: 0L
 
         return VideoDetailSnapshot(
             videoCode = video.videoCode,

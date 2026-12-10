@@ -5,6 +5,8 @@ import com.yenaly.han1meviewer.shared.model.PageResult
 import com.yenaly.han1meviewer.shared.model.SearchParams
 import com.yenaly.han1meviewer.shared.repository.SearchRepository
 import com.yenaly.han1meviewer.shared.util.currentEpochMillis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 class SearchFeature(
@@ -93,12 +95,16 @@ class SearchFeature(
         val result = repository.search(params, page)
         val trimmedKeyword = params.keyword.trim()
         if (recordHistory && page == 1 && (trimmedKeyword.isNotBlank() || filterSummary.isNotBlank())) {
-            historyStore?.record(
-                keyword = trimmedKeyword,
-                filterSummary = filterSummary,
-                filterData = filterData,
-                searchedAtEpochMillis = currentEpochMillis(),
-            )
+            historyStore?.let { store ->
+                withContext(Dispatchers.Default) {
+                    store.record(
+                        keyword = trimmedKeyword,
+                        filterSummary = filterSummary,
+                        filterData = filterData,
+                        searchedAtEpochMillis = currentEpochMillis(),
+                    )
+                }
+            }
         }
         return result.toSearchSnapshot()
     }

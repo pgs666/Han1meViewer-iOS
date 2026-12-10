@@ -142,7 +142,12 @@ struct HomeView: View {
             }
             .coordinateSpace(name: "homeScroll")
             .onPreferenceChange(HomeScrollOffsetPreferenceKey.self) { value in
-                scrollOffset = max(0, value)
+                // Clamp to the 0...36pt title cross-fade range so scrolling
+                // below 36pt stops invalidating HomeView.body every frame.
+                let clamped = min(36, max(0, value.rounded()))
+                if clamped != scrollOffset {
+                    scrollOffset = clamped
+                }
             }
             // Compact inline title that fades in once the large title has
             // scrolled away, mirroring the system large→inline collapse.
@@ -241,7 +246,7 @@ private struct HomeBannerView: View {
 
     private var bannerFrame: some View {
         ZStack(alignment: .bottomLeading) {
-            CachedRemoteImage(urlString: banner.imageUrl, resizeWidth: 900)
+            CachedRemoteImage(urlString: banner.imageUrl, resizeWidth: 440)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
 

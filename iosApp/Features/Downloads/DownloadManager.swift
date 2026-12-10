@@ -30,6 +30,17 @@ final class DownloadManager: NSObject, ObservableObject {
     private var refetchCounts: [String: Int] = [:]
     private let maxRefetchAttempts = 2
 
+    /// Per-item timestamp of the last SQLite progress persist, keeping disk
+    /// writes sparse (~0.5 Hz) while the in-memory `items` array updates
+    /// smoothly at ~4 Hz.
+    private var lastProgressPersistTime: [String: CFAbsoluteTime] = [:]
+    private static let progressPersistInterval: CFAbsoluteTime = 2.0
+
+    /// Serial background queue for playback-position persistence so video
+    /// playback progress ticks never block the main thread.
+    private let playbackPersistQueue = DispatchQueue(label: "com.han1me.download-playback-persist")
+    private var lastSavedPlaybackMillis: [String: Int64] = [:]
+
     /// Dedicated delegate so the URLSession callbacks (which arrive on a
     /// background queue) run on a `nonisolated` type that holds only a
     /// `weak` reference to this `@MainActor` manager. That makes it
@@ -71,12 +82,25 @@ final class DownloadManager: NSObject, ObservableObject {
         self.environment = environment
         self.store = environment.downloadStore()
         urlRefresher.configure(videoFeature: environment.videoFeature())
-        reloadItems()
-        restoreMissingCovers()
-        reattachRunningTasks()
-        // Anything left 'downloading' in the DB without a live task (app
-        // was killed) is reset to queued so the scheduler picks it up.
-        resetOrphanedDownloadingRows()
+        guard let store = self.store else { return }
+        let rows = store.all()
+        // Anything left 'downloading' in the DB at cold launch has no live
+        // foreground URLSession task; reset to queued before scheduling.
+        var didReset = false
+        for row in rows where row.state == Int32(DownloadState.downloading.rawValue) {
+            store.updateState(videoCode: row.videoCode, quality: row.quality, state: Int32(DownloadState.queued.rawValue))
+            didReset = true
+        }
+        let currentRows = didReset ? store.all() : rows
+        applyRows(currentRows)
+        restoreMissingCovers(from: currentRows)
+        backfillFinishedSizesIfNeeded(from: currentRows)
+        if currentRows.contains(where: { $0.state == Int32(DownloadState.queued.rawValue) }) {
+            startNextIfPossible()
+        }
+    }
+
+    func notifyConcurrencySettingChanged() {
         startNextIfPossible()
     }
 
@@ -84,6 +108,16 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func enqueue(videoCode: String, quality: String, title: String, coverUrl: String?, remoteUrl: String) {
         guard let store else { return }
+        let key = "\(videoCode)|\(quality)"
+        if let active = activeTasks.removeValue(forKey: key) {
+            active.cancel()
+        }
+        refetchCounts[key] = nil
+        lastProgressPersistTime[key] = nil
+        let resumeURL = DownloadFileStore.resumeDataURL(videoCode: videoCode, quality: quality)
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: resumeURL)
+        }
         let localPath = DownloadFileStore.videoURL(videoCode: videoCode, quality: quality).path
         // Already present? Re-queue it (e.g. retry a failed one).
         let existing = store.find(videoCode: videoCode, quality: quality)
@@ -107,17 +141,34 @@ final class DownloadManager: NSObject, ObservableObject {
         startNextIfPossible()
     }
 
-    /// Persist the local-playback resume position for a downloaded item.
-    func updatePlaybackPosition(videoCode: String, quality: String, positionMillis: Int64) {
-        store?.updatePlaybackPosition(videoCode: videoCode, quality: quality, positionMillis: positionMillis)
+    /// Persist the local-playback resume position for a downloaded item off the
+    /// main thread, throttled to >= 5s deltas unless forced (e.g. reset to 0).
+    func updatePlaybackPosition(videoCode: String, quality: String, positionMillis: Int64, force: Bool = false) {
+        guard let store else { return }
+        let clamped = max(0, positionMillis)
+        let key = "\(videoCode)|\(quality)"
+        if !force, clamped > 0, let last = lastSavedPlaybackMillis[key], abs(clamped - last) < 5_000 {
+            return
+        }
+        lastSavedPlaybackMillis[key] = clamped
+        playbackPersistQueue.async {
+            store.updatePlaybackPosition(videoCode: videoCode, quality: quality, positionMillis: clamped)
+        }
     }
 
     /// Resume position (ms) previously saved for local playback, 0 if none.
     func playbackPosition(videoCode: String, quality: String) -> Int64 {
-        store?.find(videoCode: videoCode, quality: quality)?.playbackPositionMillis ?? 0
+        let key = "\(videoCode)|\(quality)"
+        if let cached = lastSavedPlaybackMillis[key] {
+            return cached
+        }
+        let value = store?.find(videoCode: videoCode, quality: quality)?.playbackPositionMillis ?? 0
+        lastSavedPlaybackMillis[key] = value
+        return value
     }
 
     func pause(_ item: DownloadUIItem) {
+        lastProgressPersistTime[item.id] = nil
         guard let task = activeTasks[item.id] else {
             setState(item, .paused)
             return
@@ -136,6 +187,8 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func resume(_ item: DownloadUIItem) {
+        refetchCounts[item.id] = nil
+        lastProgressPersistTime[item.id] = nil
         setState(item, .queued)
         startNextIfPossible()
     }
@@ -146,9 +199,16 @@ final class DownloadManager: NSObject, ObservableObject {
             activeTasks[item.id] = nil
         }
         refetchCounts[item.id] = nil
+        lastProgressPersistTime[item.id] = nil
+        lastSavedPlaybackMillis[item.id] = nil
         coverLoader.cancel(key: item.id)
-        DownloadFileStore.removeFiles(videoCode: item.videoCode, quality: item.quality)
-        store?.delete(videoCode: item.videoCode, quality: item.quality)
+        DownloadCoverCache.shared.remove(for: item.id)
+        let videoCode = item.videoCode
+        let quality = item.quality
+        Task.detached(priority: .utility) {
+            DownloadFileStore.removeFiles(videoCode: videoCode, quality: quality)
+        }
+        store?.delete(videoCode: videoCode, quality: quality)
         reloadItems()
         startNextIfPossible()
     }
@@ -189,39 +249,59 @@ final class DownloadManager: NSObject, ObservableObject {
         task.resume()
     }
 
-    /// Rebind any tasks already created by this foreground session instance.
-    private func reattachRunningTasks() {
-        session.getAllTasks { [weak self] tasks in
-            Task { @MainActor in
+    // MARK: - Persistent covers & finished file sizes
+
+    private func restoreMissingCovers(from rows: [DownloadItem]) {
+        guard !rows.isEmpty else { return }
+        let itemsToCheck = rows.map { ($0, DownloadFileStore.coverURL(videoCode: $0.videoCode, quality: $0.quality)) }
+        Task.detached(priority: .utility) { [weak self] in
+            let missing = itemsToCheck.compactMap { item, url -> DownloadItem? in
+                FileManager.default.fileExists(atPath: url.path) ? nil : item
+            }
+            guard !missing.isEmpty else { return }
+            await MainActor.run {
                 guard let self else { return }
-                for case let dl as URLSessionDownloadTask in tasks {
-                    if let key = dl.taskDescription {
-                        self.activeTasks[key] = dl
-                    }
+                for item in missing {
+                    self.scheduleCoverDownload(for: item)
                 }
             }
         }
     }
 
-    private func resetOrphanedDownloadingRows() {
-        guard let store else { return }
-        for row in store.all() where row.state == Int32(DownloadState.downloading.rawValue) {
-            let key = "\(row.videoCode)|\(row.quality)"
-            if activeTasks[key] == nil {
-                store.updateState(videoCode: row.videoCode, quality: row.quality, state: Int32(DownloadState.queued.rawValue))
-            }
+    /// Backfills accurate byte sizes for legacy finished downloads whose stored
+    /// `totalBytes` is 0, without touching the filesystem inside `DownloadsView.body`.
+    private func backfillFinishedSizesIfNeeded(from rows: [DownloadItem]) {
+        let missingSize = rows.filter {
+            $0.state == Int32(DownloadState.finished.rawValue) && $0.totalBytes <= 0
         }
-        reloadItems()
-    }
-
-    // MARK: - Persistent covers
-
-    private func restoreMissingCovers() {
-        guard let store else { return }
-        for item in store.all() where !FileManager.default.fileExists(
-            atPath: DownloadFileStore.coverURL(videoCode: item.videoCode, quality: item.quality).path
-        ) {
-            scheduleCoverDownload(for: item)
+        guard !missingSize.isEmpty else { return }
+        let entries = missingSize.map {
+            ($0.videoCode, $0.quality, DownloadFileStore.videoURL(videoCode: $0.videoCode, quality: $0.quality))
+        }
+        Task.detached(priority: .utility) { [weak self] in
+            var sizes: [(String, String, Int64)] = []
+            for (code, quality, url) in entries {
+                if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), size > 0 {
+                    sizes.append((code, quality, size))
+                }
+            }
+            guard !sizes.isEmpty else { return }
+            await MainActor.run {
+                guard let self, let store = self.store else { return }
+                for (code, quality, size) in sizes {
+                    store.updateProgress(
+                        videoCode: code,
+                        quality: quality,
+                        downloadedBytes: size,
+                        totalBytes: size,
+                        state: Int32(DownloadState.finished.rawValue)
+                    )
+                    if let idx = self.items.firstIndex(where: { $0.videoCode == code && $0.quality == quality }) {
+                        self.items[idx].totalBytes = size
+                        self.items[idx].downloadedBytes = size
+                    }
+                }
+            }
         }
     }
 
@@ -272,7 +352,11 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private func reloadItems() {
         guard let store else { return }
-        items = store.all().map { row in
+        applyRows(store.all())
+    }
+
+    private func applyRows(_ rows: [DownloadItem]) {
+        items = rows.map { row in
             DownloadUIItem(
                 videoCode: row.videoCode,
                 quality: row.quality,
@@ -292,25 +376,47 @@ final class DownloadManager: NSObject, ObservableObject {
 // MARK: - MainActor handlers (called from the URLSession delegate queue)
 
 extension DownloadManager {
-    /// Progress tick. MainActor-only; touches the store + published list.
+    /// Progress tick. MainActor-only; patches the matching UI item in place
+    /// and throttles SQLite persistence so downloads never stall the main thread.
     func handleProgress(key: String, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
-        store?.updateProgress(
-            videoCode: parts[0],
-            quality: parts[1],
-            downloadedBytes: totalBytesWritten,
-            totalBytes: max(totalBytesExpectedToWrite, 0),
-            state: Int32(DownloadState.downloading.rawValue)
-        )
-        reloadItems()
+        let safeTotal = max(totalBytesExpectedToWrite, 0)
+        if let idx = items.firstIndex(where: { $0.id == key }) {
+            if items[idx].downloadedBytes != totalBytesWritten ||
+                items[idx].totalBytes != safeTotal ||
+                items[idx].state != .downloading {
+                items[idx].downloadedBytes = totalBytesWritten
+                items[idx].totalBytes = safeTotal
+                items[idx].state = .downloading
+            }
+        }
+
+        let now = CFAbsoluteTimeGetCurrent()
+        let shouldPersist: Bool
+        if let last = lastProgressPersistTime[key] {
+            shouldPersist = (now - last) >= Self.progressPersistInterval
+        } else {
+            shouldPersist = true
+        }
+        if shouldPersist {
+            lastProgressPersistTime[key] = now
+            store?.updateProgress(
+                videoCode: parts[0],
+                quality: parts[1],
+                downloadedBytes: totalBytesWritten,
+                totalBytes: safeTotal,
+                state: Int32(DownloadState.downloading.rawValue)
+            )
+        }
     }
 
     /// Task completion. MainActor-only.
-    func handleCompletion(key: String, httpStatus: Int?, result: Result<Void, Error>) {
+    func handleCompletion(key: String, httpStatus: Int?, result: Result<Int64, Error>) {
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
         activeTasks[key] = nil
+        lastProgressPersistTime[key] = nil
         defer { startNextIfPossible() }
         switch result {
         case .failure(let failure):
@@ -337,14 +443,24 @@ extension DownloadManager {
                 )
                 reloadItems()
             }
-        case .success:
+        case .success(let installedSize):
             AppLogger.log("download finished v=\(parts[0]) q=\(parts[1])")
             refetchCounts[key] = nil
-            store?.updateState(
-                videoCode: parts[0],
-                quality: parts[1],
-                state: Int32(DownloadState.finished.rawValue)
-            )
+            if installedSize > 0 {
+                store?.updateProgress(
+                    videoCode: parts[0],
+                    quality: parts[1],
+                    downloadedBytes: installedSize,
+                    totalBytes: installedSize,
+                    state: Int32(DownloadState.finished.rawValue)
+                )
+            } else {
+                store?.updateState(
+                    videoCode: parts[0],
+                    quality: parts[1],
+                    state: Int32(DownloadState.finished.rawValue)
+                )
+            }
             reloadItems()
         }
     }

@@ -18,6 +18,17 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val CSRF_INPUT_REGEX = Regex(
+    """<input\b[^>]*\bname\s*=\s*["']_token["'][^>]*\bvalue\s*=\s*["']([^"']+)["']""",
+    RegexOption.IGNORE_CASE,
+)
+private val CSRF_META_REGEX = Regex(
+    """<meta\b[^>]*\bname\s*=\s*["']csrf-token["'][^>]*\bcontent\s*=\s*["']([^"']+)["']""",
+    RegexOption.IGNORE_CASE,
+)
 
 internal suspend fun HttpClient.submitSessionForm(
     cookieBridge: KtorCookieBridge,
@@ -51,7 +62,12 @@ internal suspend fun fetchFreshCsrfTokenAt(
         }
         cookieBridge.saveUnobservedCookies(response)
         if (response.status.value !in 200..299) return null
-        parser.extractCsrfToken(response.bodyAsText())
+        val html = response.bodyAsText()
+        withContext(Dispatchers.Default) {
+            CSRF_INPUT_REGEX.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: CSRF_META_REGEX.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: parser.extractCsrfToken(html)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

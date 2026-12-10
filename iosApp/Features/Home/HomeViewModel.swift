@@ -68,6 +68,9 @@ final class HomeViewModel: ObservableObject {
                 startTrailerLoad(generation: generation)
             }
         } catch is CancellationError {
+            if generation == loadGeneration, case .loading = state {
+                state = .idle
+            }
             return
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }

@@ -25,13 +25,21 @@ struct MarqueeText: View {
     /// one loop and the head of the next).
     var gap: CGFloat = 32
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let widthCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 512
+        return cache
+    }()
+
     var body: some View {
-        let naturalWidth = measuredWidth(text: text, font: uiFont)
+        let naturalWidth = Self.measuredWidth(text: text, font: uiFont)
         GeometryReader { container in
-            let needsScroll = naturalWidth > container.size.width && container.size.width > 0
+            let needsScroll = !reduceMotion && naturalWidth > container.size.width && container.size.width > 0
             ZStack(alignment: .leading) {
                 if needsScroll {
-                    TimelineView(.animation) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
                         let elapsed = timeline.date.timeIntervalSinceReferenceDate
                         let distance = naturalWidth + gap
                         let phase = CGFloat(
@@ -64,7 +72,13 @@ struct MarqueeText: View {
             .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func measuredWidth(text: String, font: UIFont) -> CGFloat {
-        ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
+    private static func measuredWidth(text: String, font: UIFont) -> CGFloat {
+        let key = "\(font.fontName)|\(font.pointSize)|\(text)" as NSString
+        if let cached = widthCache.object(forKey: key) {
+            return CGFloat(cached.doubleValue)
+        }
+        let width = ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
+        widthCache.setObject(NSNumber(value: Double(width)), forKey: key)
+        return width
     }
 }

@@ -10,11 +10,15 @@ import Glibc
 
 /// Owns every on-disk path and resume-data mutation used by downloads.
 enum DownloadFileStore {
-    static func downloadsRoot() -> URL {
+    private static let cachedDownloadsRoot: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let directory = base.appendingPathComponent("Downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
+    }()
+
+    static func downloadsRoot() -> URL {
+        cachedDownloadsRoot
     }
 
     static func videoURL(videoCode: String, quality: String) -> URL {

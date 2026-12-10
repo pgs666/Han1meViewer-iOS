@@ -19,14 +19,16 @@ class SearchHistoryStore(
     }
 
     fun record(keyword: String, filterSummary: String, filterData: String = "", searchedAtEpochMillis: Long) {
-        database.searchHistoryQueries.deleteByKeyword(keyword)
-        database.searchHistoryQueries.insert(
-            keyword = keyword,
-            filter_summary = filterSummary,
-            filter_data = filterData,
-            searched_at_epoch_millis = searchedAtEpochMillis,
-        )
-        database.searchHistoryQueries.deleteOldestBeyondLimit(MAX_RETAINED_ITEMS)
+        database.transaction {
+            database.searchHistoryQueries.deleteByKeyword(keyword)
+            database.searchHistoryQueries.insert(
+                keyword = keyword,
+                filter_summary = filterSummary,
+                filter_data = filterData,
+                searched_at_epoch_millis = searchedAtEpochMillis,
+            )
+            database.searchHistoryQueries.deleteOldestBeyondLimit(MAX_RETAINED_ITEMS)
+        }
     }
 
     fun clear() {

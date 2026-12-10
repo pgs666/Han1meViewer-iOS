@@ -19,6 +19,7 @@ final class VideoDetailViewModel: ObservableObject {
     private var loadingVideoCode: String?
     private var loadTask: Task<Void, Never>?
     private var lastSavedPlaybackMillis: Int64?
+    private let playbackPersistQueue = DispatchQueue(label: "com.han1me.watch-history-persist")
 
     init(videoFeature: VideoFeature) {
         self.videoFeature = videoFeature
@@ -77,14 +78,21 @@ final class VideoDetailViewModel: ObservableObject {
         }
     }
 
-    func recordPlaybackPosition(seconds: TimeInterval) {
+    func recordPlaybackPosition(seconds: TimeInterval, force: Bool = false) {
         guard case .loaded(let snapshot) = state else { return }
         let millis = Int64(max(0, seconds) * 1000)
+        if !force, millis > 0, let last = lastSavedPlaybackMillis, abs(millis - last) < 5_000 {
+            return
+        }
         lastSavedPlaybackMillis = millis
-        videoFeature.recordPlaybackPosition(
-            videoCode: snapshot.videoCode,
-            playbackPositionMillis: millis
-        )
+        let feature = videoFeature
+        let code = snapshot.videoCode
+        playbackPersistQueue.async {
+            feature.recordPlaybackPosition(
+                videoCode: code,
+                playbackPositionMillis: millis
+            )
+        }
     }
 
     func isActionRunning(_ id: String) -> Bool {

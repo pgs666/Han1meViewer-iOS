@@ -40,7 +40,7 @@ struct CachedRemoteImage: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .task(id: retryAttempt) {
+                    .task(id: "\(retryAttempt)-\(state.error != nil)") {
                         guard state.error != nil,
                               retryAttempt < Self.retryDelays.count else {
                             return

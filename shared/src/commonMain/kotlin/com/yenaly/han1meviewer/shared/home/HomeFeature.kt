@@ -18,6 +18,7 @@ class HomeFeature(
     private val onSessionCleared: () -> Unit = {},
     private val siteDomain: String = "hanime1.me",
     private val searchRepository: SearchRepository? = null,
+    private val onUserIdResolved: (String) -> Unit = {},
 ) {
     @Throws(Exception::class)
     suspend fun loadHome(): HomeFeedSnapshot {
@@ -31,6 +32,7 @@ class HomeFeature(
             onSessionCleared()
             throw DomainException(DomainError.Auth("Login session expired. Please sign in again."))
         }
+        homePage.userId?.takeIf { it.isNotBlank() }?.let(onUserIdResolved)
         val sections = homePage.sections.mapNotNull { it.toSnapshot() }
         return HomeFeedSnapshot(
             username = homePage.username,

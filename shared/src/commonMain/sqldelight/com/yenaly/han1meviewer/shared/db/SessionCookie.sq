@@ -9,6 +9,8 @@ CREATE TABLE session_cookie (
     PRIMARY KEY (name, domain, path)
 );
 
+CREATE INDEX IF NOT EXISTS idx_session_cookie_expires_at ON session_cookie(expires_at_epoch_millis);
+
 selectAll:
 SELECT *
 FROM session_cookie;
