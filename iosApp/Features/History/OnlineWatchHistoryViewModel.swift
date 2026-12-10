@@ -27,6 +27,7 @@ final class OnlineWatchHistoryViewModel: PaginatedViewModel<OnlineWatchHistorySc
 
     private let feature: OnlineWatchHistoryFeature
     private var mutationTask: Task<Void, Never>?
+    private var deletedVideoCodes = Set<String>()
 
     init(feature: OnlineWatchHistoryFeature) {
         self.feature = feature
@@ -48,11 +49,13 @@ final class OnlineWatchHistoryViewModel: PaginatedViewModel<OnlineWatchHistorySc
         case .loaded(let current):
             snapshot = current
             let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            deletedVideoCodes.formUnion(videoCodes)
             state = .loaded(snapshot.removing(videoCodes: videoCodes))
             enqueueDeletes(videoCodes: videoCodes, csrfToken: snapshot.csrfToken)
         case .loadingMore(let current):
             snapshot = current
             let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            deletedVideoCodes.formUnion(videoCodes)
             state = .loadingMore(snapshot.removing(videoCodes: videoCodes))
             enqueueDeletes(videoCodes: videoCodes, csrfToken: snapshot.csrfToken)
         case .idle, .loading, .failed:
@@ -100,7 +103,16 @@ final class OnlineWatchHistoryViewModel: PaginatedViewModel<OnlineWatchHistorySc
             throw PaginationError.authenticationRequired(String(localized: "online_history.auth.required"))
         }
 
-        return OnlineWatchHistoryScreenSnapshot(snapshot, appendingTo: existingSnapshot)
+        if existingSnapshot == nil {
+            deletedVideoCodes.removeAll()
+            return OnlineWatchHistoryScreenSnapshot(snapshot, appendingTo: nil)
+        }
+        let latestExisting: OnlineWatchHistoryScreenSnapshot? = {
+            if case .loadingMore(let current) = state { return current }
+            return existingSnapshot
+        }()
+        let merged = OnlineWatchHistoryScreenSnapshot(snapshot, appendingTo: latestExisting)
+        return deletedVideoCodes.isEmpty ? merged : merged.removing(videoCodes: Array(deletedVideoCodes))
     }
 }
 

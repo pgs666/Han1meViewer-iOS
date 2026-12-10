@@ -126,7 +126,11 @@ final class MineViewModel: ObservableObject {
     func markLoggedIn() {
         didLoadLoginState = true
         isLoggedIn = true
+        isCheckingLogin = false
         needsReLogin = false
+        errorMessage = nil
+        sessionTask?.cancel()
+        sessionTask = nil
         profileTask?.cancel()
         requestGeneration += 1
         let generation = requestGeneration

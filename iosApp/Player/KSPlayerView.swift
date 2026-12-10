@@ -293,6 +293,16 @@ struct KSPlayerView: View {
     }
 
     private func handlePlayerState(layer: KSPlayerLayer, state: KSPlayerState, url: URL) {
+        guard playbackState.isViewVisible else {
+            playbackState.handleState(
+                layer: layer,
+                state: state,
+                url: url,
+                autoPlay: false,
+                onNaturalSize: onNaturalSize
+            )
+            return
+        }
         statusObserver.handleKSPlayerState(state)
         playbackState.handleState(
             layer: layer,
@@ -409,7 +419,10 @@ struct KSPlayerView: View {
         scheduleAutoHide()
         SystemVolumeController.acquire()
         volumeObserver.start()
-        playbackState.markAppear()
+        let isFirstMount = playbackState.markAppear()
+        if isFirstMount {
+            statusObserver.setPlaybackRequested(shouldAutoPlayCurrentSource ?? autoPlayOnEnter)
+        }
         networkSpeedSampler.reset()
         currentSpeedText = nil
         statusObserver.observe(networkSpeedSampler.avPlayer(from: coordinator.playerLayer?.player))

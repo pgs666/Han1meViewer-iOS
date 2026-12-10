@@ -69,6 +69,16 @@ class SqlDelightSessionStoreTest {
         val secondLoad = store.loadCookies()
         assertTrue(secondLoad.single { it.name == "a" }.value == "2")
 
+        // Batch containing duplicate keys follows last-wins semantics even when final entry equals cached value.
+        store.saveCookies(
+            listOf(
+                SessionCookie(name = "a", value = "intermediate", domain = "hanime1.me"),
+                SessionCookie(name = "a", value = "2", domain = "hanime1.me"),
+            )
+        )
+        val thirdLoad = store.loadCookies()
+        assertTrue(thirdLoad.single { it.name == "a" }.value == "2")
+
         store.clear()
         assertTrue(store.loadCookies().isEmpty())
     }

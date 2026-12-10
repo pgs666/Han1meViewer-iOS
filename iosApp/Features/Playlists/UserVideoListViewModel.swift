@@ -8,6 +8,7 @@ final class UserVideoListViewModel: PaginatedViewModel<UserVideoListScreenSnapsh
     private let loadPage: (Int32) async throws -> UserVideoListSnapshot
     private let removeVideo: ((String) async throws -> UserVideoListMutationSnapshot)?
     private var mutationTask: Task<Void, Never>?
+    private var deletedVideoCodes = Set<String>()
 
     init(feature: UserVideoListFeature) {
         self.loadPage = { page in
@@ -38,10 +39,12 @@ final class UserVideoListViewModel: PaginatedViewModel<UserVideoListScreenSnapsh
         switch state {
         case .loaded(let snapshot):
             let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            deletedVideoCodes.formUnion(videoCodes)
             state = .loaded(snapshot.removing(videoCodes: videoCodes))
             enqueueDeletes(videoCodes: videoCodes, removeVideo: removeVideo)
         case .loadingMore(let snapshot):
             let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            deletedVideoCodes.formUnion(videoCodes)
             state = .loadingMore(snapshot.removing(videoCodes: videoCodes))
             enqueueDeletes(videoCodes: videoCodes, removeVideo: removeVideo)
         case .idle, .loading, .failed:
@@ -81,7 +84,16 @@ final class UserVideoListViewModel: PaginatedViewModel<UserVideoListScreenSnapsh
         if snapshot.authRequired {
             throw PaginationError.authenticationRequired(String(localized: "user_list.auth.required"))
         }
-        return UserVideoListScreenSnapshot(snapshot, appendingTo: existingSnapshot)
+        if existingSnapshot == nil {
+            deletedVideoCodes.removeAll()
+            return UserVideoListScreenSnapshot(snapshot, appendingTo: nil)
+        }
+        let latestExisting: UserVideoListScreenSnapshot? = {
+            if case .loadingMore(let current) = state { return current }
+            return existingSnapshot
+        }()
+        let merged = UserVideoListScreenSnapshot(snapshot, appendingTo: latestExisting)
+        return deletedVideoCodes.isEmpty ? merged : merged.removing(videoCodes: Array(deletedVideoCodes))
     }
 }
 

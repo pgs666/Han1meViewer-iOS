@@ -41,11 +41,14 @@ class SqlDelightSessionStore(
     override suspend fun saveCookies(cookies: List<SessionCookie>) = withContext(Dispatchers.Default) {
         if (cookies.isEmpty()) return@withContext
         lock.withLock {
+            val deduplicated = LinkedHashMap<CookieKey, SessionCookie>(cookies.size)
+            cookies.forEach { cookie -> deduplicated[cookie.key()] = cookie }
+            val uniqueCookies = deduplicated.values.toList()
             val cache = cachedCookies
             val changed = if (cache != null) {
-                cookies.filter { cookie -> cache[cookie.key()] != cookie }
+                uniqueCookies.filter { cookie -> cache[cookie.key()] != cookie }
             } else {
-                cookies
+                uniqueCookies
             }
             if (changed.isEmpty()) return@withLock
 

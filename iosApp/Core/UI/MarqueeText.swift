@@ -53,7 +53,11 @@ struct MarqueeText: View {
                         .offset(x: -phase)
                     }
                 } else {
-                    singleLine
+                    Text(text)
+                        .font(Font(uiFont))
+                        .foregroundStyle(color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .frame(width: container.size.width, alignment: .leading)

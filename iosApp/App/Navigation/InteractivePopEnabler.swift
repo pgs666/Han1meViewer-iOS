@@ -17,18 +17,115 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: PopEnablerViewController, context: Context) {
-        uiViewController.popDelegate.disabled = disabled
+        uiViewController.setDisabled(disabled)
+    }
+}
+
+/// Coordinates `interactivePopGestureRecognizer` ownership per
+/// `UINavigationController` so chained pushes of hidden-nav-bar screens
+/// (e.g. VideoDetail A -> VideoDetail B -> pop-to-root) never lose UIKit's
+/// original system delegate.
+@MainActor
+private final class NavPopGestureCoordinator {
+    private static let table = NSMapTable<UINavigationController, NavPopGestureCoordinator>.weakToStrongObjects()
+
+    private struct Entry {
+        let id: ObjectIdentifier
+        weak var enabler: PopEnablerViewController?
+    }
+
+    private weak var navigationController: UINavigationController?
+    private weak var originalDelegate: UIGestureRecognizerDelegate?
+    private var originalIsEnabled: Bool?
+    private var entries: [Entry] = []
+    private let popDelegate = PopGestureDelegate()
+
+    private init(navigationController: UINavigationController) {
+        self.navigationController = navigationController
+        self.popDelegate.navigationController = navigationController
+    }
+
+    static func coordinator(for nav: UINavigationController) -> NavPopGestureCoordinator {
+        if let existing = table.object(forKey: nav) {
+            return existing
+        }
+        let created = NavPopGestureCoordinator(navigationController: nav)
+        table.setObject(created, forKey: nav)
+        return created
+    }
+
+    func activate(_ enabler: PopEnablerViewController) {
+        guard let nav = navigationController,
+              let recognizer = nav.interactivePopGestureRecognizer else { return }
+        pruneDeadEntries()
+        let id = ObjectIdentifier(enabler)
+        let wasEmpty = entries.isEmpty
+        if wasEmpty {
+            if recognizer.delegate !== popDelegate {
+                originalDelegate = recognizer.delegate
+                originalIsEnabled = recognizer.isEnabled
+            }
+        }
+        entries.removeAll { $0.id == id }
+        entries.append(Entry(id: id, enabler: enabler))
+        syncRecognizer(nav: nav, recognizer: recognizer)
+    }
+
+    func updateDisabled(for enabler: PopEnablerViewController) {
+        guard let nav = navigationController,
+              let recognizer = nav.interactivePopGestureRecognizer else { return }
+        pruneDeadEntries()
+        guard !entries.isEmpty else { return }
+        syncRecognizer(nav: nav, recognizer: recognizer)
+    }
+
+    func deactivate(_ enabler: PopEnablerViewController) {
+        let id = ObjectIdentifier(enabler)
+        entries.removeAll { $0.id == id || $0.enabler == nil }
+        guard let nav = navigationController,
+              let recognizer = nav.interactivePopGestureRecognizer else { return }
+        if entries.isEmpty {
+            if recognizer.delegate === popDelegate {
+                recognizer.delegate = originalDelegate
+                if let originalIsEnabled {
+                    recognizer.isEnabled = originalIsEnabled
+                }
+            }
+            originalDelegate = nil
+            originalIsEnabled = nil
+            Self.table.removeObject(forKey: nav)
+        } else {
+            syncRecognizer(nav: nav, recognizer: recognizer)
+        }
+    }
+
+    private func pruneDeadEntries() {
+        entries.removeAll { $0.enabler == nil }
+    }
+
+    private func syncRecognizer(nav: UINavigationController, recognizer: UIGestureRecognizer) {
+        popDelegate.navigationController = nav
+        popDelegate.disabled = entries.last?.enabler?.isDisabled ?? false
+        if !recognizer.isEnabled {
+            recognizer.isEnabled = true
+        }
+        if recognizer.delegate !== popDelegate {
+            recognizer.delegate = popDelegate
+        }
     }
 }
 
 final class PopEnablerViewController: UIViewController {
-    // Retained so the recognizer's weak `delegate` doesn't dangle.
-    let popDelegate = PopGestureDelegate()
-
+    private(set) var isDisabled = false
     private weak var installedNavController: UINavigationController?
-    private weak var previousDelegate: UIGestureRecognizerDelegate?
-    private var previousIsEnabled: Bool?
-    private var didSavePreviousState = false
+
+    func setDisabled(_ disabled: Bool) {
+        guard isDisabled != disabled else { return }
+        isDisabled = disabled
+        if let nav = installedNavController {
+            NavPopGestureCoordinator.coordinator(for: nav).updateDisabled(for: self)
+        }
+    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -55,55 +152,18 @@ final class PopEnablerViewController: UIViewController {
     }
 
     private func applyIfNeeded() {
-        guard let nav = navigationControllerInChain,
-              let recognizer = nav.interactivePopGestureRecognizer else { return }
-
+        guard let nav = navigationControllerInChain else { return }
         if installedNavController !== nav {
             restoreIfOwned()
             installedNavController = nav
-            if recognizer.delegate !== popDelegate {
-                previousDelegate = recognizer.delegate
-                previousIsEnabled = recognizer.isEnabled
-                didSavePreviousState = true
-            }
         }
-
-        popDelegate.navigationController = nav
-        if !recognizer.isEnabled {
-            recognizer.isEnabled = true
-        }
-        // Install our own delegate (NOT nil). It allows the player's
-        // full-area SwiftUI gesture to coexist with edge-pop, but keeps
-        // UIScrollView pan gestures exclusive.
-        if recognizer.delegate !== popDelegate {
-            recognizer.delegate = popDelegate
-        }
+        NavPopGestureCoordinator.coordinator(for: nav).activate(self)
     }
 
     private func restoreIfOwned() {
-        guard let nav = installedNavController,
-              let recognizer = nav.interactivePopGestureRecognizer else {
-            installedNavController = nil
-            didSavePreviousState = false
-            return
-        }
-        // Only restore when our delegate is still active; if a newly pushed
-        // child screen already took over, leave the child's delegate intact.
-        if recognizer.delegate === popDelegate {
-            if didSavePreviousState {
-                recognizer.delegate = previousDelegate
-                if let previousIsEnabled {
-                    recognizer.isEnabled = previousIsEnabled
-                }
-            } else {
-                recognizer.delegate = nil
-                recognizer.isEnabled = nav.viewControllers.count > 1
-            }
-        }
+        guard let nav = installedNavController else { return }
         installedNavController = nil
-        previousDelegate = nil
-        previousIsEnabled = nil
-        didSavePreviousState = false
+        NavPopGestureCoordinator.coordinator(for: nav).deactivate(self)
     }
 
     private var navigationControllerInChain: UINavigationController? {

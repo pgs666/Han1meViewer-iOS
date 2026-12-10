@@ -113,8 +113,20 @@ class PaginatedViewModel<S: PaginatedSnapshot>: ObservableObject {
                 AppLogger.log("page load failed page=\(page)")
                 if case PaginationError.authenticationRequired(let message) = error {
                     self.state = .failed(message)
-                } else if let existing {
-                    self.state = .loaded(existing.withLoadMoreError(ErrorMessage.userFriendly(error)))
+                } else if existing != nil {
+                    let latest: S? = {
+                        switch self.state {
+                        case .loadingMore(let current), .loaded(let current):
+                            return current
+                        default:
+                            return existing
+                        }
+                    }()
+                    if let latest {
+                        self.state = .loaded(latest.withLoadMoreError(ErrorMessage.userFriendly(error)))
+                    } else {
+                        self.state = .failed(ErrorMessage.userFriendly(error))
+                    }
                 } else {
                     self.state = .failed(ErrorMessage.userFriendly(error))
                 }

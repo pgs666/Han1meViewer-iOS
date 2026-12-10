@@ -96,20 +96,18 @@ final class CommentViewModel: ObservableObject {
     }
 
     @discardableResult
-    func postComment(text: String) async -> Bool {
+    func postComment(text: String) async -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else {
-            actionMessage = String(localized: "评论太短")
-            return false
+            return String(localized: "评论太短")
         }
         guard let snapshot = currentSnapshot, let userId = snapshot.currentUserId else {
-            actionMessage = String(localized: "请先登录")
-            return false
+            return String(localized: "请先登录")
         }
 
         let actionID = "post-comment"
         guard !runningActionIDs.contains(actionID) else {
-            return false
+            return nil
         }
         runningActionIDs.insert(actionID)
         defer {
@@ -123,15 +121,13 @@ final class CommentViewModel: ObservableObject {
                 csrfToken: snapshot.csrfToken,
                 text: trimmed
             )
-            self.actionMessage = String(localized: "评论已发送")
             self.load()
-            return true
+            return nil
         } catch is CancellationError {
-            return false
+            return nil
         } catch {
             CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: videoPageURL)
-            actionMessage = ErrorMessage.userFriendly(error)
-            return false
+            return ErrorMessage.userFriendly(error)
         }
     }
 
@@ -143,24 +139,21 @@ final class CommentViewModel: ObservableObject {
     }
 
     @discardableResult
-    func postReply(to comment: CommentRow, text: String) async -> Bool {
+    func postReply(to comment: CommentRow, text: String) async -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else {
-            actionMessage = String(localized: "回复太短")
-            return false
+            return String(localized: "回复太短")
         }
         guard currentSnapshot?.currentUserId != nil else {
-            actionMessage = String(localized: "请先登录")
-            return false
+            return String(localized: "请先登录")
         }
         guard let replyTargetId = comment.replyTargetId else {
-            actionMessage = String(localized: "无法回复这条评论")
-            return false
+            return String(localized: "无法回复这条评论")
         }
 
         let actionID = "reply-\(comment.id)"
         guard !runningActionIDs.contains(actionID) else {
-            return false
+            return nil
         }
         runningActionIDs.insert(actionID)
         defer {
@@ -173,15 +166,13 @@ final class CommentViewModel: ObservableObject {
                 csrfToken: self.currentSnapshot?.csrfToken,
                 text: trimmed
             )
-            self.actionMessage = String(localized: "回复已发送")
             await self.refresh()
-            return true
+            return nil
         } catch is CancellationError {
-            return false
+            return nil
         } catch {
             CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: videoPageURL)
-            actionMessage = ErrorMessage.userFriendly(error)
-            return false
+            return ErrorMessage.userFriendly(error)
         }
     }
 

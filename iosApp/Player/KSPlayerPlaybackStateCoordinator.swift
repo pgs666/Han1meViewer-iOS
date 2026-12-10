@@ -13,16 +13,19 @@ final class KSPlayerPlaybackStateCoordinator: ObservableObject {
     private var naturalSizeReported = false
     private var autoPlayApplied = false
     private var hasMountedOnce = false
-    private var isViewVisible = false
+    private(set) var isViewVisible = false
     private var stateLogBudget = 0
 
-    func markAppear() {
+    @discardableResult
+    func markAppear() -> Bool {
         isViewVisible = true
-        if !hasMountedOnce {
+        let isFirstMount = !hasMountedOnce
+        if isFirstMount {
             hasMountedOnce = true
             autoPlayApplied = false
         }
         stateLogBudget = 8
+        return isFirstMount
     }
 
     func markDisappear() {

@@ -33,6 +33,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate {
         Task { @MainActor [weak manager] in
             manager?.handleProgress(
                 key: key,
+                taskIdentifier: taskID,
                 totalBytesWritten: totalBytesWritten,
                 totalBytesExpectedToWrite: totalBytesExpectedToWrite
             )
@@ -67,8 +68,14 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate {
         let httpStatus = (task.response as? HTTPURLResponse)?.statusCode
         let install = installResults.removeValue(forKey: task.taskIdentifier) ?? .failure(URLError(.cannotCreateFile))
         let result = error.map { Result<Int64, Error>.failure($0) } ?? install
+        let taskID = task.taskIdentifier
         Task { @MainActor [weak manager] in
-            manager?.handleCompletion(key: key, httpStatus: httpStatus, result: result)
+            manager?.handleCompletion(
+                key: key,
+                taskIdentifier: taskID,
+                httpStatus: httpStatus,
+                result: result
+            )
         }
     }
 }

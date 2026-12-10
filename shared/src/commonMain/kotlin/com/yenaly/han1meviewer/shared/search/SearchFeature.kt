@@ -34,7 +34,7 @@ class SearchFeature(
                 return PageResult(
                     items = exactArtistItems,
                     page = result.page,
-                    hasNext = result.hasNext && scannedPages < MAX_ARTIST_SCAN_PAGES,
+                    hasNext = result.hasNext && (exactArtistItems.isNotEmpty() || scannedPages < MAX_ARTIST_SCAN_PAGES),
                 ).toSearchSnapshot()
             }
             requestedPage = result.page + 1

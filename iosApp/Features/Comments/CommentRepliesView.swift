@@ -5,6 +5,7 @@ struct CommentRepliesView: View {
     @ObservedObject private var commentViewModel: CommentViewModel
     @State private var reportTarget: CommentRow?
     @State private var replyTarget: CommentRow?
+    @State private var pendingReplyMessage: String?
 
     init(comment: CommentRow, commentViewModel: CommentViewModel) {
         self.commentViewModel = commentViewModel
@@ -28,16 +29,19 @@ struct CommentRepliesView: View {
         } message: {
             Text(commentViewModel.actionMessage ?? "")
         }
-        .sheet(item: $replyTarget) { comment in
+        .sheet(item: $replyTarget, onDismiss: flushPendingReplyMessage) { comment in
             CommentComposerView(
                 title: "回复 \(comment.username)",
                 initialText: "@\(comment.username) ",
                 placeholder: "输入回复",
                 submitTitle: "回复",
-                errorMessage: $commentViewModel.actionMessage,
                 onCancel: { replyTarget = nil },
                 onSubmit: { text in
                     await viewModel.submitReply(to: comment, text: text)
+                },
+                onSuccess: {
+                    pendingReplyMessage = String(localized: "回复已发送")
+                    replyTarget = nil
                 }
             )
             .presentationDragIndicator(.visible)
@@ -94,6 +98,12 @@ struct CommentRepliesView: View {
             onDislike: { Task { await viewModel.like(comment, isPositive: false) } },
             onReport: { reportTarget = comment }
         )
+    }
+
+    private func flushPendingReplyMessage() {
+        guard let message = pendingReplyMessage else { return }
+        pendingReplyMessage = nil
+        commentViewModel.actionMessage = message
     }
 
     private var actionMessageBinding: Binding<Bool> {

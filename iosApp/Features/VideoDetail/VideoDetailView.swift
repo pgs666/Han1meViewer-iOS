@@ -13,6 +13,7 @@ struct VideoDetailView: View {
     @State private var pushedSeriesVideoCode: String?
     @State private var isPushingSeriesVideo = false
     @State private var orientationWorkItem: DispatchWorkItem?
+    @State private var hasOrientationLock = false
     /// Natural size of the loaded video (reported by KSPlayer the first time
     /// the underlying player gets a non-zero presentation size). Used to
     /// decide whether fullscreen should lock the device to portrait or
@@ -80,7 +81,8 @@ struct VideoDetailView: View {
             .onDisappear {
                 orientationWorkItem?.cancel()
                 orientationWorkItem = nil
-                if isPlayerFullscreen {
+                if isPlayerFullscreen || hasOrientationLock {
+                    hasOrientationLock = false
                     AppOrientationController.shared.unlockAfterFullscreen()
                 }
             }
@@ -126,6 +128,7 @@ struct VideoDetailView: View {
             }
             .onValueChange(of: videoNaturalSize) { _ in
                 if isPlayerFullscreen {
+                    hasOrientationLock = true
                     AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
                 }
             }
@@ -133,10 +136,16 @@ struct VideoDetailView: View {
 
     private func scheduleOrientationUpdate(fullscreen: Bool) {
         orientationWorkItem?.cancel()
+        if fullscreen {
+            hasOrientationLock = true
+        }
         let workItem = DispatchWorkItem {
+            orientationWorkItem = nil
             if fullscreen {
+                hasOrientationLock = true
                 AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
             } else {
+                hasOrientationLock = false
                 AppOrientationController.shared.unlockAfterFullscreen()
             }
         }

@@ -58,7 +58,9 @@ struct FollowingView: View {
             viewModel.loadIfNeeded()
         }
         .onDisappear {
-            viewModel.cancelLoading()
+            if !CloudflareRetryCenter.hasPendingReads {
+                viewModel.cancelLoading()
+            }
         }
     }
 

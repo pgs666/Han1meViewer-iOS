@@ -105,6 +105,7 @@ class SharedAppEnvironment(
             homeRepository = homeRepository,
             onSessionCleared = ::clearCachedCurrentUserId,
             siteDomain = siteDomain,
+            captureUserIdToken = ::currentUserIdCacheTokenSnapshot,
             onUserIdResolved = ::cacheCurrentUserId,
         )
     }
@@ -120,6 +121,7 @@ class SharedAppEnvironment(
             onSessionCleared = ::clearCachedCurrentUserId,
             siteDomain = siteDomain,
             searchRepository = searchRepository,
+            captureUserIdToken = ::currentUserIdCacheTokenSnapshot,
             onUserIdResolved = ::cacheCurrentUserId,
         )
     }
@@ -223,9 +225,10 @@ class SharedAppEnvironment(
         cachedCurrentUserId.store(null)
     }
 
-    private fun cacheCurrentUserId(userId: String) {
-        if (userId.isBlank()) return
-        val token = currentUserIdCacheToken.load()
+    private fun currentUserIdCacheTokenSnapshot(): Any = currentUserIdCacheToken.load()
+
+    private fun cacheCurrentUserId(userId: String, token: Any) {
+        if (userId.isBlank() || token !== currentUserIdCacheToken.load()) return
         cachedCurrentUserId.store(CachedCurrentUserId(userId, token))
     }
 

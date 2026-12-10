@@ -15,6 +15,7 @@ struct LocalVideoPlayerView: View {
     @State private var isFullscreen = false
     @State private var videoNaturalSize: CGSize?
     @State private var orientationWorkItem: DispatchWorkItem?
+    @State private var hasOrientationLock = false
     private let initialSnapshot: VideoDetailScreenSnapshot
     /// Mirrors the streaming detail page's preference so portrait videos
     /// can stay portrait in fullscreen.
@@ -73,16 +74,23 @@ struct LocalVideoPlayerView: View {
         .onDisappear {
             orientationWorkItem?.cancel()
             orientationWorkItem = nil
-            if isFullscreen {
+            if isFullscreen || hasOrientationLock {
+                hasOrientationLock = false
                 AppOrientationController.shared.unlockAfterFullscreen()
             }
         }
         .onValueChange(of: isFullscreen) { newValue in
             orientationWorkItem?.cancel()
+            if newValue {
+                hasOrientationLock = true
+            }
             let workItem = DispatchWorkItem {
+                orientationWorkItem = nil
                 if newValue {
+                    hasOrientationLock = true
                     AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
                 } else {
+                    hasOrientationLock = false
                     AppOrientationController.shared.unlockAfterFullscreen()
                 }
             }
@@ -91,6 +99,7 @@ struct LocalVideoPlayerView: View {
         }
         .onValueChange(of: videoNaturalSize) { _ in
             if isFullscreen {
+                hasOrientationLock = true
                 AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
             }
         }

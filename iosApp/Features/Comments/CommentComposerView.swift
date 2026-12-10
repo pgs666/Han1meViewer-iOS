@@ -4,29 +4,30 @@ struct CommentComposerView: View {
     let title: LocalizedStringKey
     let placeholder: LocalizedStringKey
     let submitTitle: LocalizedStringKey
-    @Binding var errorMessage: String?
     let onCancel: () -> Void
-    let onSubmit: (String) async -> Bool
+    let onSubmit: (String) async -> String?
+    let onSuccess: () -> Void
 
     @State private var text: String
     @State private var isSubmitting = false
     @State private var submitTask: Task<Void, Never>?
+    @State private var localErrorMessage: String?
 
     init(
         title: LocalizedStringKey,
         initialText: String = "",
         placeholder: LocalizedStringKey,
         submitTitle: LocalizedStringKey,
-        errorMessage: Binding<String?>,
         onCancel: @escaping () -> Void,
-        onSubmit: @escaping (String) async -> Bool
+        onSubmit: @escaping (String) async -> String?,
+        onSuccess: @escaping () -> Void
     ) {
         self.title = title
         self.placeholder = placeholder
         self.submitTitle = submitTitle
-        self._errorMessage = errorMessage
         self.onCancel = onCancel
         self.onSubmit = onSubmit
+        self.onSuccess = onSuccess
         self._text = State(initialValue: initialText)
     }
 
@@ -63,13 +64,16 @@ struct CommentComposerView: View {
                     } else {
                         Button(submitTitle) {
                             let draft = text
+                            localErrorMessage = nil
                             isSubmitting = true
                             submitTask = Task {
-                                let succeeded = await onSubmit(draft)
+                                let error = await onSubmit(draft)
                                 guard !Task.isCancelled else { return }
                                 isSubmitting = false
-                                if succeeded {
-                                    onCancel()
+                                if let error {
+                                    localErrorMessage = error
+                                } else {
+                                    onSuccess()
                                 }
                             }
                         }
@@ -83,16 +87,16 @@ struct CommentComposerView: View {
             submitTask = nil
         }
         .alert("提示", isPresented: errorBinding) {
-            Button("好", role: .cancel) { errorMessage = nil }
+            Button("好", role: .cancel) { localErrorMessage = nil }
         } message: {
-            Text(errorMessage ?? "")
+            Text(localErrorMessage ?? "")
         }
     }
 
     private var errorBinding: Binding<Bool> {
         Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
+            get: { localErrorMessage != nil },
+            set: { if !$0 { localErrorMessage = nil } }
         )
     }
 }

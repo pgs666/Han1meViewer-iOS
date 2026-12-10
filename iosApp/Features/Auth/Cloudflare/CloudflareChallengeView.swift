@@ -1,50 +1,125 @@
 import SwiftUI
+import UIKit
 import WebKit
 import Han1meShared
+
+/// Presents `CloudflareChallengeView` modally on the topmost active
+/// `UIViewController` instead of a root-level SwiftUI `.fullScreenCover`.
+/// This ensures challenges triggered inside `.sheet` contexts (e.g.
+/// `CommentRepliesView` or deep-linked `VideoDetailView`) still present
+/// reliably and never wedge `CloudflareRetryCenter`.
+@MainActor
+private final class CloudflareTopMostPresenter: ObservableObject {
+    private weak var presentedHost: UIViewController?
+    private var isPresenting = false
+    private var retryWorkItem: DispatchWorkItem?
+
+    func present(url: URL, cloudflareFeature: CloudflareFeature) {
+        guard !isPresenting, presentedHost == nil else { return }
+        isPresenting = true
+        attemptPresentation(url: url, cloudflareFeature: cloudflareFeature, remainingRetries: 6)
+    }
+
+    private func attemptPresentation(
+        url: URL,
+        cloudflareFeature: CloudflareFeature,
+        remainingRetries: Int
+    ) {
+        guard let topVC = Self.topMostViewController() else {
+            finish(outcome: .failed(String(localized: "Cloudflare 验证已取消")))
+            return
+        }
+        if topVC.isBeingPresented || topVC.isBeingDismissed {
+            if remainingRetries > 0 {
+                let item = DispatchWorkItem { [weak self] in
+                    self?.attemptPresentation(
+                        url: url,
+                        cloudflareFeature: cloudflareFeature,
+                        remainingRetries: remainingRetries - 1
+                    )
+                }
+                retryWorkItem?.cancel()
+                retryWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
+            } else {
+                finish(outcome: .failed(String(localized: "Cloudflare 验证已取消")))
+            }
+            return
+        }
+
+        var didFinish = false
+        let complete: (ChallengeOutcome) -> Void = { [weak self] outcome in
+            guard !didFinish else { return }
+            didFinish = true
+            self?.dismissAndFinish(outcome: outcome)
+        }
+
+        let view = CloudflareChallengeView(
+            url: url,
+            cloudflareFeature: cloudflareFeature,
+            onResolved: { complete(.resolved) },
+            onCancelled: { reason in complete(.failed(reason)) }
+        )
+        let host = UIHostingController(rootView: view)
+        host.modalPresentationStyle = .fullScreen
+        presentedHost = host
+        topVC.present(host, animated: true)
+    }
+
+    private func dismissAndFinish(outcome: ChallengeOutcome) {
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        guard let host = presentedHost else {
+            finish(outcome: outcome)
+            return
+        }
+        presentedHost = nil
+        if host.presentingViewController != nil && !host.isBeingDismissed {
+            host.dismiss(animated: true) { [weak self] in
+                self?.finish(outcome: outcome)
+            }
+        } else {
+            finish(outcome: outcome)
+        }
+    }
+
+    private func finish(outcome: ChallengeOutcome) {
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        presentedHost = nil
+        isPresenting = false
+        switch outcome {
+        case .resolved:
+            CloudflareRetryCenter.signalResolved()
+        case .failed(let reason):
+            CloudflareRetryCenter.signalFailed(reason: reason)
+        }
+    }
+
+    private static func topMostViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let keyWindow = activeScene?.windows.first(where: { $0.isKeyWindow }) ?? activeScene?.windows.first
+        guard var top = keyWindow?.rootViewController else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+}
 
 struct CloudflareChallengePresenter: ViewModifier {
     let cloudflareFeature: CloudflareFeature
 
-    @State private var challengeRequest: CloudflareChallengeRequest?
-    @State private var isDismissing = false
-    @State private var pendingOutcome: ChallengeOutcome?
+    @StateObject private var presenter = CloudflareTopMostPresenter()
 
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: CloudflareChallengeCenter.requestNotification)) { notification in
-                guard challengeRequest == nil, !isDismissing else { return }
                 let url = (notification.userInfo?[CloudflareChallengeCenter.urlKey] as? URL)
                     ?? URL(string: AppDomain.currentHomeURL)
                 guard let url else { return }
-                challengeRequest = CloudflareChallengeRequest(url: url)
-            }
-            .fullScreenCover(item: $challengeRequest, onDismiss: {
-                isDismissing = false
-                let outcome = pendingOutcome
-                pendingOutcome = nil
-                switch outcome {
-                case .resolved:
-                    CloudflareRetryCenter.signalResolved()
-                case .failed(let reason):
-                    CloudflareRetryCenter.signalFailed(reason: reason)
-                case nil:
-                    CloudflareRetryCenter.signalFailed(reason: String(localized: "Cloudflare 验证已取消"))
-                }
-            }) { request in
-                CloudflareChallengeView(
-                    url: request.url,
-                    cloudflareFeature: cloudflareFeature,
-                    onResolved: {
-                        pendingOutcome = .resolved
-                        isDismissing = true
-                        challengeRequest = nil
-                    },
-                    onCancelled: { reason in
-                        pendingOutcome = .failed(reason)
-                        isDismissing = true
-                        challengeRequest = nil
-                    }
-                )
+                presenter.present(url: url, cloudflareFeature: cloudflareFeature)
             }
     }
 }
@@ -52,11 +127,6 @@ struct CloudflareChallengePresenter: ViewModifier {
 private enum ChallengeOutcome {
     case resolved
     case failed(String)
-}
-
-private struct CloudflareChallengeRequest: Identifiable {
-    let id = UUID()
-    let url: URL
 }
 
 private struct CloudflareChallengeView: View {

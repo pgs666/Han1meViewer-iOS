@@ -184,6 +184,31 @@ class WebLoginFeatureTest {
     }
 
     @Test
+    fun confirmedImportReplacesStaleHostOnlyClearanceWithNormalizedFreshClearance() = runTest {
+        val store = MemorySessionStore(
+            listOf(
+                SessionCookie(name = "cf_clearance", value = "stale-host-cf", domain = "hanime1.me"),
+            )
+        )
+        val feature = WebLoginFeature(store, FakeHomeRepository.loggedIn())
+
+        feature.importConfirmedLoginCookiesJson(
+            cookieJson = """
+                [
+                  {"name":"hanime1_session","value":"new-session","domain":".hanime1.me","path":"/"},
+                  {"name":"cf_clearance","value":"fresh-dotted-cf","domain":".hanime1.me","path":"/"}
+                ]
+            """.trimIndent(),
+            fallbackDomain = "hanime1.me",
+        )
+
+        val clearances = store.loadCookies().filter { it.name == "cf_clearance" }
+        assertEquals(1, clearances.size)
+        assertEquals("fresh-dotted-cf", clearances.single().value)
+        assertEquals("hanime1.me", clearances.single().domain)
+    }
+
+    @Test
     fun loginStateIsIsolatedByMirrorDomain() = runTest {
         val store = MemorySessionStore(
             listOf(

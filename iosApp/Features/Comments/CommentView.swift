@@ -7,6 +7,7 @@ struct CommentView: View {
     @State private var replyTarget: CommentRow?
     @State private var reportTarget: CommentRow?
     @State private var repliesTarget: CommentRow?
+    @State private var pendingComposerMessage: String?
 
     var body: some View {
         ScrollView {
@@ -24,29 +25,35 @@ struct CommentView: View {
         } message: {
             Text(viewModel.actionMessage ?? "")
         }
-        .sheet(isPresented: $isShowingComposer) {
+        .sheet(isPresented: $isShowingComposer, onDismiss: flushPendingComposerMessage) {
             CommentComposerView(
                 title: "发表评论",
                 placeholder: "输入评论",
                 submitTitle: "发送",
-                errorMessage: $viewModel.actionMessage,
                 onCancel: { isShowingComposer = false },
                 onSubmit: { text in
                     await viewModel.postComment(text: text)
+                },
+                onSuccess: {
+                    pendingComposerMessage = String(localized: "评论已发送")
+                    isShowingComposer = false
                 }
             )
             .presentationDragIndicator(.visible)
         }
-        .sheet(item: $replyTarget) { comment in
+        .sheet(item: $replyTarget, onDismiss: flushPendingComposerMessage) { comment in
             CommentComposerView(
                 title: "回复 \(comment.username)",
                 initialText: "@\(comment.username) ",
                 placeholder: "输入回复",
                 submitTitle: "回复",
-                errorMessage: $viewModel.actionMessage,
                 onCancel: { replyTarget = nil },
                 onSubmit: { text in
                     await viewModel.postReply(to: comment, text: text)
+                },
+                onSuccess: {
+                    pendingComposerMessage = String(localized: "回复已发送")
+                    replyTarget = nil
                 }
             )
             .presentationDragIndicator(.visible)
@@ -144,6 +151,12 @@ struct CommentView: View {
             onDislike: { viewModel.like(comment: comment, isPositive: false) },
             onReport: { reportTarget = comment }
         )
+    }
+
+    private func flushPendingComposerMessage() {
+        guard let message = pendingComposerMessage else { return }
+        pendingComposerMessage = nil
+        viewModel.actionMessage = message
     }
 
     private var actionMessageBinding: Binding<Bool> {

@@ -23,6 +23,10 @@ final class DownloadManager: NSObject, ObservableObject {
 
     /// videoCode|quality -> in-flight task.
     private var activeTasks: [String: URLSessionDownloadTask] = [:]
+    /// Per-item generation counter incremented on enqueue/pause/resume/delete
+    /// so async `cancel(byProducingResumeData:)` callbacks never overwrite a
+    /// newer action for the same `(videoCode, quality)`.
+    private var itemGenerations: [String: Int] = [:]
 
     /// videoCode|quality -> number of CDN-link-expiry refetch attempts so
     /// far. Capped at `maxRefetchAttempts` to avoid an infinite
@@ -109,15 +113,14 @@ final class DownloadManager: NSObject, ObservableObject {
     func enqueue(videoCode: String, quality: String, title: String, coverUrl: String?, remoteUrl: String) {
         guard let store else { return }
         let key = "\(videoCode)|\(quality)"
+        itemGenerations[key, default: 0] += 1
         if let active = activeTasks.removeValue(forKey: key) {
             active.cancel()
         }
         refetchCounts[key] = nil
         lastProgressPersistTime[key] = nil
         let resumeURL = DownloadFileStore.resumeDataURL(videoCode: videoCode, quality: quality)
-        Task.detached(priority: .utility) {
-            try? FileManager.default.removeItem(at: resumeURL)
-        }
+        try? FileManager.default.removeItem(at: resumeURL)
         let localPath = DownloadFileStore.videoURL(videoCode: videoCode, quality: quality).path
         // Already present? Re-queue it (e.g. retry a failed one).
         let existing = store.find(videoCode: videoCode, quality: quality)
@@ -168,25 +171,29 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func pause(_ item: DownloadUIItem) {
-        lastProgressPersistTime[item.id] = nil
-        guard let task = activeTasks[item.id] else {
+        let key = item.id
+        let generation = (itemGenerations[key] ?? 0) + 1
+        itemGenerations[key] = generation
+        lastProgressPersistTime[key] = nil
+        guard let task = activeTasks.removeValue(forKey: key) else {
             setState(item, .paused)
             return
         }
+        setState(item, .paused)
+        startNextIfPossible()
+        let videoCode = item.videoCode
+        let quality = item.quality
         task.cancel(byProducingResumeData: { [weak self] data in
-            guard let self else { return }
-            if let data {
-                DownloadFileStore.saveResumeData(data, videoCode: item.videoCode, quality: item.quality)
-            }
+            guard let data else { return }
             Task { @MainActor in
-                self.activeTasks[item.id] = nil
-                self.setState(item, .paused)
-                self.startNextIfPossible()
+                guard let self, self.itemGenerations[key] == generation else { return }
+                DownloadFileStore.saveResumeData(data, videoCode: videoCode, quality: quality)
             }
         })
     }
 
     func resume(_ item: DownloadUIItem) {
+        itemGenerations[item.id, default: 0] += 1
         refetchCounts[item.id] = nil
         lastProgressPersistTime[item.id] = nil
         setState(item, .queued)
@@ -194,9 +201,9 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func delete(_ item: DownloadUIItem) {
-        if let task = activeTasks[item.id] {
+        itemGenerations[item.id, default: 0] += 1
+        if let task = activeTasks.removeValue(forKey: item.id) {
             task.cancel()
-            activeTasks[item.id] = nil
         }
         refetchCounts[item.id] = nil
         lastProgressPersistTime[item.id] = nil
@@ -205,8 +212,20 @@ final class DownloadManager: NSObject, ObservableObject {
         DownloadCoverCache.shared.remove(for: item.id)
         let videoCode = item.videoCode
         let quality = item.quality
-        Task.detached(priority: .utility) {
-            DownloadFileStore.removeFiles(videoCode: videoCode, quality: quality)
+        let fm = FileManager.default
+        try? fm.removeItem(at: DownloadFileStore.resumeDataURL(videoCode: videoCode, quality: quality))
+        try? fm.removeItem(at: DownloadFileStore.coverURL(videoCode: videoCode, quality: quality))
+        let videoURL = DownloadFileStore.videoURL(videoCode: videoCode, quality: quality)
+        let stagedTrashURL = DownloadFileStore.downloadsRoot()
+            .appendingPathComponent(".\(UUID().uuidString).deleting")
+        if fm.fileExists(atPath: videoURL.path) {
+            if (try? fm.moveItem(at: videoURL, to: stagedTrashURL)) != nil {
+                Task.detached(priority: .utility) {
+                    try? FileManager.default.removeItem(at: stagedTrashURL)
+                }
+            } else {
+                try? fm.removeItem(at: videoURL)
+            }
         }
         store?.delete(videoCode: videoCode, quality: quality)
         reloadItems()
@@ -289,6 +308,8 @@ final class DownloadManager: NSObject, ObservableObject {
             await MainActor.run {
                 guard let self, let store = self.store else { return }
                 for (code, quality, size) in sizes {
+                    guard let idx = self.items.firstIndex(where: { $0.videoCode == code && $0.quality == quality }),
+                          self.items[idx].state == .finished else { continue }
                     store.updateProgress(
                         videoCode: code,
                         quality: quality,
@@ -296,10 +317,8 @@ final class DownloadManager: NSObject, ObservableObject {
                         totalBytes: size,
                         state: Int32(DownloadState.finished.rawValue)
                     )
-                    if let idx = self.items.firstIndex(where: { $0.videoCode == code && $0.quality == quality }) {
-                        self.items[idx].totalBytes = size
-                        self.items[idx].downloadedBytes = size
-                    }
+                    self.items[idx].totalBytes = size
+                    self.items[idx].downloadedBytes = size
                 }
             }
         }
@@ -378,7 +397,13 @@ final class DownloadManager: NSObject, ObservableObject {
 extension DownloadManager {
     /// Progress tick. MainActor-only; patches the matching UI item in place
     /// and throttles SQLite persistence so downloads never stall the main thread.
-    func handleProgress(key: String, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+    func handleProgress(
+        key: String,
+        taskIdentifier: Int,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard activeTasks[key]?.taskIdentifier == taskIdentifier else { return }
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
         let safeTotal = max(totalBytesExpectedToWrite, 0)
@@ -412,7 +437,13 @@ extension DownloadManager {
     }
 
     /// Task completion. MainActor-only.
-    func handleCompletion(key: String, httpStatus: Int?, result: Result<Int64, Error>) {
+    func handleCompletion(
+        key: String,
+        taskIdentifier: Int,
+        httpStatus: Int?,
+        result: Result<Int64, Error>
+    ) {
+        guard activeTasks[key]?.taskIdentifier == taskIdentifier else { return }
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
         activeTasks[key] = nil

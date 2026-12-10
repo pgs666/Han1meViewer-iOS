@@ -7,6 +7,7 @@ import com.yenaly.han1meviewer.shared.model.SessionCookie
 import com.yenaly.han1meviewer.shared.repository.HomeRepository
 import com.yenaly.han1meviewer.shared.session.SessionStore
 import com.yenaly.han1meviewer.shared.session.matchesDomain
+import com.yenaly.han1meviewer.shared.util.currentEpochMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -16,7 +17,8 @@ class WebLoginFeature(
     private val homeRepository: HomeRepository,
     private val onSessionCleared: () -> Unit = {},
     private val siteDomain: String = "hanime1.me",
-    private val onUserIdResolved: (String) -> Unit = {},
+    private val captureUserIdToken: () -> Any = { Unit },
+    private val onUserIdResolved: (String, Any) -> Unit = { _, _ -> },
 ) {
     @Throws(Exception::class)
     suspend fun importCookieHeader(cookieHeader: String, domain: String): AuthSnapshot {
@@ -49,8 +51,30 @@ class WebLoginFeature(
     }
 
     private suspend fun importConfirmedLoginCookies(cookies: List<SessionCookie>): AuthSnapshot {
+        val now = currentEpochMillis()
+        val matching = cookies.filter { it.matchesDomain(siteDomain) }
+        val freshClearance = matching
+            .filter {
+                it.name == "cf_clearance" &&
+                    it.value.isNotBlank() &&
+                    (it.expiresAtEpochMillis == null || it.expiresAtEpochMillis > now)
+            }
+            .lastOrNull()
+        val normalizedCookies = buildList {
+            matching.forEach { cookie ->
+                if (cookie.name != "cf_clearance") {
+                    add(cookie)
+                }
+            }
+            if (freshClearance != null) {
+                add(freshClearance.copy(domain = siteDomain))
+            }
+        }
         sessionStore.clearLoginCookies(siteDomain)
-        sessionStore.saveCookies(cookies.filter { it.matchesDomain(siteDomain) })
+        if (freshClearance != null) {
+            sessionStore.clearCookiesByName(siteDomain, "cf_clearance")
+        }
+        sessionStore.saveCookies(normalizedCookies)
         val snapshot = try {
             verifyCurrentSession()
         } catch (error: Exception) {
@@ -123,11 +147,12 @@ class WebLoginFeature(
     }
 
     private suspend fun verifyCurrentSession(): AuthSnapshot {
+        val userIdToken = captureUserIdToken()
         val homePage = homeRepository.getHomePage(requireSession = true)
         val userId = homePage.userId?.takeIf { it.isNotBlank() }
         val isLoggedIn = userId != null
         if (userId != null) {
-            onUserIdResolved(userId)
+            onUserIdResolved(userId, userIdToken)
         }
         return AuthSnapshot(
             isLoggedIn = isLoggedIn,

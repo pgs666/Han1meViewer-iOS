@@ -121,8 +121,11 @@ enum AppLogger {
 
     @discardableResult
     private static func appendAndRotate(_ line: String) -> Bool {
-        let url = currentFileURL
         let fm = FileManager.default
+        if !fm.fileExists(atPath: cachedLogsDirectory.path) {
+            try? fm.createDirectory(at: cachedLogsDirectory, withIntermediateDirectories: true)
+        }
+        let url = currentFileURL
         var didRotate = false
 
         // Rotate if the current file would exceed the cap.
