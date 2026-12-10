@@ -29,4 +29,10 @@ class MemorySessionStore(
             cookie.name != "cf_clearance" && cookie.matchesDomain(domain)
         }
     }
+
+    override suspend fun clearCookiesByName(domain: String, name: String) {
+        cookies.removeAll { cookie ->
+            cookie.name == name && cookie.matchesDomain(domain)
+        }
+    }
 }

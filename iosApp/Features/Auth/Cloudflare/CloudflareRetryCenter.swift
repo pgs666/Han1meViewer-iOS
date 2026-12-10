@@ -1,5 +1,4 @@
 import Foundation
-import Han1meShared
 
 struct CloudflareChallengeFailure: LocalizedError {
     let reason: String
@@ -9,6 +8,8 @@ struct CloudflareChallengeFailure: LocalizedError {
 @MainActor
 enum CloudflareRetryCenter {
     private static var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    static var hasPendingReads: Bool { !waiters.isEmpty }
 
     private static func waitForResolution(url: URL) async throws {
         let id = UUID()
@@ -32,12 +33,10 @@ enum CloudflareRetryCenter {
     }
 
     static func signalResolved() {
-        CloudflareRetryHandler.shared.signalResolved()
         finishWaiters(with: .success(()))
     }
 
     static func signalFailed(reason: String) {
-        CloudflareRetryHandler.shared.signalFailed(reason: reason)
         finishWaiters(with: .failure(CloudflareChallengeFailure(reason: reason)))
     }
 

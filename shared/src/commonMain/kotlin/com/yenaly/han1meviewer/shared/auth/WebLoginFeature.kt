@@ -94,12 +94,15 @@ class WebLoginFeature(
             if (error is CancellationException) throw error
             if (error.shouldClearSession()) {
                 clearSession()
+                return AuthSnapshot(
+                    isLoggedIn = false,
+                    message = error.message ?: "Login session expired",
+                    username = null,
+                )
             }
-            AuthSnapshot(
-                isLoggedIn = false,
-                message = error.message ?: "Login session could not be verified",
-                username = null,
-            )
+            // Rethrow transient / Cloudflare / IP-block errors so callers can
+            // trigger challenge recovery or preserve cached account UI.
+            throw error
         }
     }
 

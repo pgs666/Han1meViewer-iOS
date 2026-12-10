@@ -57,7 +57,7 @@ private val SiteOriginGuard = createClientPlugin("SiteOriginGuard") {
 
 private fun HttpRequestBuilder.canUseAnonymousFallback(): Boolean {
     if (method != HttpMethod.Get && method != HttpMethod.Head) return false
-    if (url.host !in HanimeNetworkDefaults.BACKUP_HOSTNAMES) return false
+    if (url.host !in HanimeNetworkDefaults.ANIME_BACKUP_HOSTNAMES) return false
     if (headers.contains(HttpHeaders.Authorization) || headers.contains("X-CSRF-TOKEN") ||
         headers.contains("X-XSRF-TOKEN") || url.user != null || url.password != null
     ) return false
@@ -94,12 +94,11 @@ internal fun createHan1meHttpClient(
             // Cloudflare-blocked or unreachable. POST mutations are never
             // rotated cross-domain — CSRF token / session cookies are bound
             // to the domain the page was loaded from.
-            retryIf { request, response ->
+            retryIf(maxRetries = HanimeNetworkDefaults.ANIME_BACKUP_HOSTNAMES.size - 1) { request, response ->
                 request.attributes.getOrNull(AllowAnonymousFallback) == true &&
-                    (response.status.value >= 500 ||
-                        (response.status == HttpStatusCode.Forbidden && response.headers.hasCloudflareMitigationHeader()))
+                    (response.status.value >= 500 || response.status == HttpStatusCode.Forbidden)
             }
-            retryOnExceptionIf(maxRetries = HanimeNetworkDefaults.BACKUP_HOSTNAMES.size - 1) { request, cause ->
+            retryOnExceptionIf(maxRetries = HanimeNetworkDefaults.ANIME_BACKUP_HOSTNAMES.size - 1) { request, cause ->
                 if (!request.canUseAnonymousFallback() || cause is CancellationException) return@retryOnExceptionIf false
                 when (cause) {
                     is DomainException -> cause.error is DomainError.CloudflareBlocked ||
@@ -108,8 +107,9 @@ internal fun createHan1meHttpClient(
                 }
             }
             modifyRequest { request ->
-                val backups = HanimeNetworkDefaults.BACKUP_HOSTNAMES.filter { it != request.url.host }
-                request.url.host = backups[retryCount - 1]
+                val backups = HanimeNetworkDefaults.ANIME_BACKUP_HOSTNAMES.filter { it != request.url.host }
+                val nextHost = backups.getOrNull(retryCount - 1) ?: return@modifyRequest
+                request.url.host = nextHost
                 request.headers.remove(HttpHeaders.Cookie)
                 request.attributes.put(RequestOrigin, request.url.build())
                 request.attributes.put(AnonymousMirror, Unit)
@@ -121,30 +121,47 @@ internal fun createHan1meHttpClient(
         }
         HttpResponseValidator {
             validateResponse { response ->
-                if (response.isCloudflareIpBlock()) {
-                    throw DomainException(
-                        DomainError.IpBlocked(
-                            "Cloudflare has blocked this network address. Change networks or use another site domain."
-                        )
-                    )
-                }
-                if (response.isCloudflareChallenge()) {
-                    throw DomainException(
-                        DomainError.CloudflareBlocked(
-                            "Cloudflare blocked this request. Open the site in the login browser and try again."
-                        )
-                    )
-                }
                 when (response.status) {
+                    HttpStatusCode.Forbidden -> {
+                        val bodyText = runCatching { response.bodyAsText() }.getOrDefault("")
+                        if (bodyText.hasCloudflareIpBlockBody()) {
+                            throw DomainException(
+                                DomainError.IpBlocked(
+                                    "Cloudflare has blocked this network address. Change networks or use another site domain."
+                                )
+                            )
+                        }
+                        if (response.headers.hasCloudflareMitigationHeader() || bodyText.hasCloudflareChallengeBody()) {
+                            throw DomainException(
+                                DomainError.CloudflareBlocked(
+                                    "Cloudflare blocked this request. Open the site in the login browser and try again."
+                                )
+                            )
+                        }
+                        throw DomainException(
+                            DomainError.Network("Access denied. This may be an IP or region block.", response.status.value)
+                        )
+                    }
+                    HttpStatusCode.ServiceUnavailable -> {
+                        if (response.headers.hasCloudflareMitigationHeader() ||
+                            runCatching { response.bodyAsText() }.getOrDefault("").hasCloudflareChallengeBody()
+                        ) {
+                            throw DomainException(
+                                DomainError.CloudflareBlocked(
+                                    "Cloudflare blocked this request. Open the site in the login browser and try again."
+                                )
+                            )
+                        }
+                        throw DomainException(
+                            DomainError.Network("Server error. Please try again later.", response.status.value)
+                        )
+                    }
                     HttpStatusCode.Unauthorized -> {
                         if (response.call.request.attributes.contains(AnonymousMirror)) {
                             throw DomainException(DomainError.Network("Backup site requires login.", response.status.value))
                         }
                         throw DomainException(DomainError.Auth("Login session expired. Please sign in again."))
                     }
-                    HttpStatusCode.Forbidden -> throw DomainException(
-                        DomainError.Network("Access denied. This may be an IP or region block.", response.status.value)
-                    )
                     HttpStatusCode.NotFound -> {
                         if (!response.call.request.attributes.contains(AnonymousMirror) &&
                             response.call.request.attributes.getOrNull(ConfirmedLogin) == false
@@ -175,22 +192,6 @@ internal fun createHan1meHttpClient(
 }
 
 internal fun Headers.setCookieHeaders(): List<String> = getAll(HttpHeaders.SetCookie).orEmpty()
-
-private suspend fun io.ktor.client.statement.HttpResponse.isCloudflareChallenge(): Boolean {
-    if (headers.hasCloudflareMitigationHeader()) {
-        return status == HttpStatusCode.Forbidden || status == HttpStatusCode.ServiceUnavailable
-    }
-    if (status != HttpStatusCode.ServiceUnavailable) {
-        return false
-    }
-    val text = runCatching { bodyAsText() }.getOrDefault("")
-    return text.hasCloudflareChallengeBody()
-}
-
-private suspend fun io.ktor.client.statement.HttpResponse.isCloudflareIpBlock(): Boolean {
-    if (status != HttpStatusCode.Forbidden) return false
-    return runCatching { bodyAsText() }.getOrDefault("").hasCloudflareIpBlockBody()
-}
 
 internal fun String.hasCloudflareIpBlockBody(): Boolean {
     return contains("data-translate=\"block_headline\"", ignoreCase = true) ||

@@ -8,12 +8,10 @@ final class MineViewModel: ObservableObject {
     @Published private(set) var profile = MineProfileSnapshot()
     @Published private(set) var errorMessage: String?
     /// True when a background login check determined the saved session is
-    /// no longer valid (expired / network) while we previously believed
+    /// no longer valid (expired) while we previously believed
     /// the user was logged in. Drives the in-card "请重新登录" hint without
     /// throwing the whole row back to the generic logged-out state.
     @Published private(set) var needsReLogin = false
-
-    private static let loginCheckTimeoutNanoseconds: UInt64 = 20_000_000_000
 
     // Persistence keys — cache the last-known logged-in profile so the
     // account card renders the real user immediately on launch (no flash
@@ -73,19 +71,15 @@ final class MineViewModel: ObservableObject {
         let generation = requestGeneration
         sessionTask = Task { [weak self] in
             guard let self else { return }
-            let timeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: Self.loginCheckTimeoutNanoseconds)
-                guard !Task.isCancelled else { return }
-                await self?.failLoginCheckOnTimeout(generation: generation)
-            }
             defer {
-                timeoutTask.cancel()
                 if generation == requestGeneration {
                     isCheckingLogin = false
                 }
             }
             do {
-                let session = try await webLoginFeature.currentSessionSnapshot()
+                let session = try await CloudflareRetryCenter.retryOnCloudflare {
+                    try await self.webLoginFeature.currentSessionSnapshot()
+                }
                 guard !Task.isCancelled, generation == requestGeneration else { return }
                 if session.isLoggedIn {
                     isLoggedIn = true
@@ -107,18 +101,16 @@ final class MineViewModel: ObservableObject {
                 return
             } catch {
                 guard !Task.isCancelled, generation == requestGeneration else { return }
-                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
-                // Keep the cached logged-in card visible but mark that a
-                // re-login may be needed; don't blow away the saved profile.
-                if isLoggedIn {
-                    needsReLogin = true
-                }
+                // A transient error leaves the last confirmed profile intact.
+                didLoadLoginState = false
                 errorMessage = ErrorMessage.userFriendly(error)
             }
         }
     }
 
     func cancelSessionRefresh() {
+        guard !CloudflareRetryCenter.hasPendingReads else { return }
+        if isCheckingLogin { didLoadLoginState = false }
         sessionTask?.cancel()
         profileTask?.cancel()
     }
@@ -174,25 +166,11 @@ final class MineViewModel: ObservableObject {
         }
     }
 
-    private func failLoginCheckOnTimeout(generation: Int) {
-        guard generation == requestGeneration, isCheckingLogin else {
-            return
-        }
-        requestGeneration += 1
-        sessionTask?.cancel()
-        profileTask?.cancel()
-        isCheckingLogin = false
-        // Don't tear down the cached card on a slow check — just hint that
-        // a re-login may be needed if we were showing a logged-in state.
-        if isLoggedIn {
-            needsReLogin = true
-        }
-        errorMessage = String(localized: "error.timeout")
-    }
-
     private func loadProfile(generation: Int) async {
         do {
-            let home = try await homeFeature.loadHome()
+            let home = try await CloudflareRetryCenter.retryOnCloudflare {
+                try await self.homeFeature.loadHome()
+            }
             guard !Task.isCancelled, generation == requestGeneration else { return }
             profile = MineProfileSnapshot(
                 username: home.username,
@@ -203,7 +181,6 @@ final class MineViewModel: ObservableObject {
             return
         } catch {
             guard !Task.isCancelled, generation == requestGeneration else { return }
-            CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
             errorMessage = ErrorMessage.userFriendly(error)
         }
     }

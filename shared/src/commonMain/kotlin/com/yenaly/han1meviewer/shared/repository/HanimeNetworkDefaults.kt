@@ -26,4 +26,14 @@ object HanimeNetworkDefaults {
         "hanimeone.me",
         "javchu.com",
     )
+
+    /**
+     * Equivalent anime mirror hostnames safe for automatic anonymous fallback.
+     * Excludes javchu.com because it serves a different (AV) catalog.
+     */
+    val ANIME_BACKUP_HOSTNAMES = listOf(
+        "hanime1.me",
+        "hanime1.com",
+        "hanimeone.me",
+    )
 }

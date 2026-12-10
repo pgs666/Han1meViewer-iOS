@@ -28,6 +28,7 @@ enum DomainErrorCode {
     }
 
     static func isCloudflare(_ error: Error) -> Bool {
+        if error is CloudflareChallengeFailure { return false }
         if let code = code(of: error) { return code == "cloudflare" }
         // Fallback for non-DomainException bridges.
         let l = error.localizedDescription.lowercased()

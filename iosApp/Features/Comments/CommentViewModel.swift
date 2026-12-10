@@ -59,6 +59,10 @@ final class CommentViewModel: ObservableObject {
         loadTask?.cancel()
     }
 
+    var videoPageURL: URL? {
+        AppDomain.videoPageURL(code: videoCode)
+    }
+
     func loadIfNeeded() {
         if case .idle = state {
             load()
@@ -117,7 +121,7 @@ final class CommentViewModel: ObservableObject {
         } catch is CancellationError {
             return false
         } catch {
-            CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
+            CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: videoPageURL)
             actionMessage = ErrorMessage.userFriendly(error)
             return false
         }
@@ -167,7 +171,7 @@ final class CommentViewModel: ObservableObject {
         } catch is CancellationError {
             return false
         } catch {
-            CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
+            CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: videoPageURL)
             actionMessage = ErrorMessage.userFriendly(error)
             return false
         }
@@ -182,6 +186,7 @@ final class CommentViewModel: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
+                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: self.videoPageURL)
                 self.actionMessage = ErrorMessage.userFriendly(error)
             }
         }
@@ -237,7 +242,9 @@ final class CommentViewModel: ObservableObject {
         guard let replyTargetId = comment.replyTargetId else {
             throw CommentViewModelError.missingReplyTarget
         }
-        let snapshot = try await feature.loadReplies(commentId: replyTargetId)
+        let snapshot = try await CloudflareRetryCenter.retryOnCloudflare(challengeURL: AppDomain.videoPageURL(code: videoCode)) {
+            try await self.feature.loadReplies(commentId: replyTargetId)
+        }
         return CommentThreadScreenSnapshot(snapshot)
     }
 
@@ -284,7 +291,7 @@ final class CommentViewModel: ObservableObject {
 
     private func loadComments(generation: Int) async {
         do {
-            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare {
+            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare(challengeURL: AppDomain.videoPageURL(code: videoCode)) {
                 try await self.feature.loadVideoComments(videoCode: self.videoCode)
             }
             guard !Task.isCancelled, generation == requestGeneration else { return }
@@ -315,7 +322,7 @@ final class CommentViewModel: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
-                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
+                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: videoPageURL)
                 actionMessage = ErrorMessage.userFriendly(error)
             }
         }

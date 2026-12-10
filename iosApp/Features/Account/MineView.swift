@@ -126,6 +126,9 @@ struct MineView: View {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                        CloudflareVerifyButton(errorMessage: message)
+                        Button("重试") { viewModel.refreshLoginState(force: true) }
+                            .disabled(viewModel.isCheckingLogin)
                     }
                 }
             }

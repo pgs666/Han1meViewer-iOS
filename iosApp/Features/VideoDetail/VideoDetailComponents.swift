@@ -221,19 +221,10 @@ private struct ActionButtonRow: View {
     @State private var isShowingShareSheet = false
     @State private var isShowingDownloadQuality = false
 
-    private var videoURL: URL? { siteURL(path: "/watch") }
-    private var downloadURL: URL? { siteURL(path: "/download") }
+    private var videoURL: URL? { AppDomain.videoPageURL(code: snapshot.videoCode) }
+    private var downloadURL: URL? { AppDomain.videoPageURL(code: snapshot.videoCode, path: "download") }
     private var downloadableSources: [VideoPlaybackSourceRow] {
         snapshot.playbackSources.filter { $0.label.uppercased() != "AUTO" && !$0.url.isEmpty }
-    }
-
-    private func siteURL(path: String) -> URL? {
-        guard let url = AppDomain.appending(
-            path.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
-            to: AppDomain.currentBaseURL
-        ), var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        components.queryItems = [URLQueryItem(name: "v", value: snapshot.videoCode)]
-        return components.url
     }
 
     var body: some View {

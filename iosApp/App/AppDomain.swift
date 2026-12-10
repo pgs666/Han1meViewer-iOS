@@ -157,6 +157,13 @@ enum AppDomain {
         return base.appendingPathComponent(path)
     }
 
+    static func videoPageURL(code: String, path: String = "watch") -> URL? {
+        guard let url = appending(path, to: currentBaseURL),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.queryItems = [URLQueryItem(name: "v", value: code)]
+        return parts.url
+    }
+
     private static func normalizedPresetURL(_ rawValue: String?) -> String? {
         guard let rawValue else { return nil }
         let trimmed = rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

@@ -23,10 +23,10 @@ struct CloudflareVerifyButton: View {
         }
     }
 
-    /// Match against the live localized value of the `error.cloudflare`
-    /// key, so the check survives translation updates without a hard-coded
-    /// substring list.
+    /// Match against the live localized Cloudflare failure messages, including
+    /// when the user previously cancelled the verification sheet.
     static func indicatesCloudflare(_ message: String) -> Bool {
-        message == String(localized: "error.cloudflare")
+        message == String(localized: "error.cloudflare") ||
+            message == String(localized: "Cloudflare 验证已取消")
     }
 }

@@ -12,11 +12,6 @@ enum AppDomain { static let currentHomeURL = "https://example.invalid" }
     static var requests = 0
     static func requestChallenge(url: URL) { requests += 1 }
 }
-struct CloudflareRetryHandler {
-    static let shared = Self()
-    func signalResolved() {}
-    func signalFailed(reason: String) {}
-}
 
 private struct Snapshot: PaginatedSnapshot {
     let page: Int32
@@ -65,8 +60,10 @@ private struct Snapshot: PaginatedSnapshot {
         vm.blocked = true
         vm.loadMoreIfNeeded(currentItemID: "row-1")
         await until { CloudflareChallengeCenter.requests == 1 }
+        precondition(CloudflareRetryCenter.hasPendingReads)
         vm.blocked = false
         CloudflareRetryCenter.signalResolved()
+        precondition(!CloudflareRetryCenter.hasPendingReads)
         await until { vm.loaded?.page == 2 }
         precondition(vm.pages == [1, 2, 2] && vm.loaded?.rows == ["row-1", "row-3"])
 
@@ -125,6 +122,16 @@ private struct Snapshot: PaginatedSnapshot {
         CloudflareRetryCenter.signalResolved()
         await failedRetry.value
         guard case .failed("retry failed") = vm.state else { fatalError("lost retried request error") }
+
+        // CloudflareChallengeFailure must not loop back into isCloudflare, and
+        // plain 403 / forbidden messages must not be misclassified as Cloudflare.
+        precondition(!DomainErrorCode.isCloudflare(CloudflareChallengeFailure(reason: "Cloudflare 验证已取消")))
+        let network403 = NSError(domain: "test", code: 403, userInfo: [NSLocalizedDescriptionKey: "[network:403] Access denied"])
+        precondition(!DomainErrorCode.isCloudflare(network403))
+        precondition(ErrorMessage.userFriendly(network403) == String(localized: "error.network"))
+        let rawForbidden = NSError(domain: "test", code: 403, userInfo: [NSLocalizedDescriptionKey: "HTTP 403 Forbidden"])
+        precondition(ErrorMessage.userFriendly(rawForbidden) != String(localized: "error.cloudflare"))
+
         print("Pagination regression checks passed")
     }
 }

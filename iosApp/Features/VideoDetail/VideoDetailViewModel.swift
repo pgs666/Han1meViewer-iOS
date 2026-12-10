@@ -61,7 +61,7 @@ final class VideoDetailViewModel: ObservableObject {
         }
 
         do {
-            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare {
+            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare(challengeURL: AppDomain.videoPageURL(code: videoCode)) {
                 try await self.videoFeature.loadVideo(videoCode: videoCode)
             }
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
@@ -187,7 +187,8 @@ final class VideoDetailViewModel: ObservableObject {
                 AppLogger.log("action ok id=\(id)")
             } catch {
                 AppLogger.log("action failed id=\(id): errorCode=\((error as NSError).code)")
-                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
+                let challengeURL = loadedVideoCode.flatMap { AppDomain.videoPageURL(code: $0) }
+                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: challengeURL)
                 actionMessage = VideoActionMessage(message: ErrorMessage.userFriendly(error), kind: .failure)
             }
         }

@@ -1,5 +1,7 @@
 package com.yenaly.han1meviewer.shared.auth
 
+import com.yenaly.han1meviewer.shared.model.DomainError
+import com.yenaly.han1meviewer.shared.model.DomainException
 import com.yenaly.han1meviewer.shared.model.HomePage
 import com.yenaly.han1meviewer.shared.model.SessionCookie
 import com.yenaly.han1meviewer.shared.repository.HomeRepository
@@ -7,6 +9,7 @@ import com.yenaly.han1meviewer.shared.session.MemorySessionStore
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class WebLoginFeatureTest {
@@ -108,7 +111,7 @@ class WebLoginFeatureTest {
     }
 
     @Test
-    fun currentSessionKeepsCookiesWhenVerificationHasTransientError() = runTest {
+    fun currentSessionKeepsCookiesAndRethrowsWhenVerificationHasTransientError() = runTest {
         val store = MemorySessionStore()
         val repository = FakeHomeRepository.loggedIn()
         val feature = WebLoginFeature(store, repository)
@@ -119,8 +122,41 @@ class WebLoginFeatureTest {
         )
         repository.error = RuntimeException("timeout")
 
-        assertEquals(false, feature.currentSessionSnapshot().isLoggedIn)
+        assertFailsWith<RuntimeException> { feature.currentSessionSnapshot() }
         assertTrue(store.loadCookies().isNotEmpty())
+    }
+
+    @Test
+    fun currentSessionRethrowsCloudflareBlockedAndPreservesCookies() = runTest {
+        val store = MemorySessionStore()
+        val repository = FakeHomeRepository.loggedIn()
+        val feature = WebLoginFeature(store, repository)
+
+        feature.importConfirmedLoginCookieHeader(
+            cookieHeader = "hanime1_session=session-value",
+            domain = "hanime1.me",
+        )
+        repository.error = DomainException(DomainError.CloudflareBlocked("blocked"))
+
+        val error = assertFailsWith<DomainException> { feature.currentSessionSnapshot() }
+        assertTrue(error.error is DomainError.CloudflareBlocked)
+        assertTrue(store.loadCookies().isNotEmpty())
+    }
+
+    @Test
+    fun currentSessionClearsCookiesOnAuthFailure() = runTest {
+        val store = MemorySessionStore()
+        val repository = FakeHomeRepository.loggedIn()
+        val feature = WebLoginFeature(store, repository)
+
+        feature.importConfirmedLoginCookieHeader(
+            cookieHeader = "hanime1_session=session-value",
+            domain = "hanime1.me",
+        )
+        repository.error = DomainException(DomainError.Auth("expired"))
+
+        assertEquals(false, feature.currentSessionSnapshot().isLoggedIn)
+        assertTrue(store.loadCookies().isEmpty())
     }
 
 
