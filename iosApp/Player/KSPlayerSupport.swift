@@ -1,5 +1,61 @@
 import Foundation
 import KSPlayer
+import UIKit
+
+enum KSPlayerSafeArea {
+    @MainActor
+    static var windowInsets: UIEdgeInsets {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let keyWindow = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first
+        return keyWindow?.safeAreaInsets ?? .zero
+    }
+}
+
+/// Caches the `KSOptions` instance across high-frequency SwiftUI body passes so
+/// we don't allocate a fresh `KSOptions` or touch global `KSOptions.isAutoPlay`
+/// at 60–120Hz during gestures and playback progress ticks.
+@MainActor
+final class KSPlayerOptionsCache {
+    private struct Key: Equatable {
+        let url: URL
+        let resumeBucket: Int
+        let autoPlay: Bool
+        let playbackRate: Float
+        let referer: String
+    }
+
+    private var lastKey: Key?
+    private var cachedOptions: KSOptions?
+
+    func options(
+        url: URL,
+        resumeSeconds: TimeInterval,
+        autoPlay: Bool,
+        playbackRate: Float,
+        referer: String
+    ) -> KSOptions {
+        let key = Key(
+            url: url,
+            resumeBucket: Int(resumeSeconds.rounded()),
+            autoPlay: autoPlay,
+            playbackRate: playbackRate,
+            referer: referer
+        )
+        if key == lastKey, let cachedOptions {
+            return cachedOptions
+        }
+        let created = KSPlayerOptionsFactory.make(
+            resumeSeconds: resumeSeconds,
+            autoPlay: autoPlay,
+            playbackRate: playbackRate,
+            referer: referer
+        )
+        lastKey = key
+        cachedOptions = created
+        return created
+    }
+}
 
 enum KSPlayerDragKind: Equatable {
     case none

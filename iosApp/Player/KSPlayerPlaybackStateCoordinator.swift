@@ -12,11 +12,21 @@ final class KSPlayerPlaybackStateCoordinator: ObservableObject {
     private var hasAppliedResumeSeek = false
     private var naturalSizeReported = false
     private var autoPlayApplied = false
+    private var hasMountedOnce = false
+    private var isViewVisible = false
     private var stateLogBudget = 0
 
-    func resetForMount() {
-        autoPlayApplied = false
+    func markAppear() {
+        isViewVisible = true
+        if !hasMountedOnce {
+            hasMountedOnce = true
+            autoPlayApplied = false
+        }
         stateLogBudget = 8
+    }
+
+    func markDisappear() {
+        isViewVisible = false
     }
 
     func beginMediaTransition() {
@@ -34,7 +44,7 @@ final class KSPlayerPlaybackStateCoordinator: ObservableObject {
         player: KSVideoPlayer.Coordinator,
         onProgress: (TimeInterval) -> Void
     ) {
-        guard current.isFinite, current >= 0 else { return }
+        guard isViewVisible, current.isFinite, current >= 0 else { return }
 
         if savedSeconds > 1, !hasAppliedResumeSeek, total > 1.5 {
             player.seek(time: savedSeconds)
@@ -63,6 +73,16 @@ final class KSPlayerPlaybackStateCoordinator: ObservableObject {
         if stateLogBudget > 0 {
             stateLogBudget -= 1
             AppLogger.log("player state=\(state) isPlaying=\(state.isPlaying)")
+        }
+
+        // Never start or continue playing while off-screen (e.g. a pushed
+        // related/series VideoDetailView is on top of this player).
+        if !isViewVisible {
+            if state.isPlaying || state == .bufferFinished {
+                layer.pause()
+            }
+            isPlaying = false
+            return
         }
 
         // Set before play/pause because KSPlayer synchronously re-enters its

@@ -76,6 +76,11 @@ struct KSPlayerView: View {
     /// 仅在非 dragging 状态下覆盖，避免拖动时被 +1s/s 的播放进度抢走。
     @State private var sliderValue: TimeInterval = 0
     @State private var isSliderEditing = false
+    @State private var seekGuardUntil: CFAbsoluteTime = 0
+    @State private var lastVolumeSwipeEndTime: CFAbsoluteTime = 0
+    @State private var lastBoostEndTime: CFAbsoluteTime = 0
+    @State private var reloadNonce = 0
+    @State private var optionsCache = KSPlayerOptionsCache()
 
     // MARK: - Swipe gesture state
     @State private var dragState: KSPlayerDragKind = .none
@@ -162,7 +167,8 @@ struct KSPlayerView: View {
     private func playerWithControls(url: URL) -> some View {
         let resumeSeconds = playbackResumeSeconds
             ?? TimeInterval(snapshot.playbackPositionMillis) / 1000
-        let options = KSPlayerOptionsFactory.make(
+        let options = optionsCache.options(
+            url: url,
             resumeSeconds: resumeSeconds,
             autoPlay: shouldAutoPlayCurrentSource ?? autoPlayOnEnter,
             playbackRate: savedPlaybackRate,
@@ -187,6 +193,7 @@ struct KSPlayerView: View {
                     .onStateChanged { layer, state in
                         handlePlayerState(layer: layer, state: state, url: url)
                     }
+                    .id(reloadNonce)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     // Attach gestures to the video layer, NOT to the outer ZStack.
                     // Otherwise outer .onTapGesture(count: 1) raced with Buttons /
@@ -342,8 +349,7 @@ struct KSPlayerView: View {
         let requestedDelta = reverseDoubleTapSeeking ? -conventionalDelta : conventionalDelta
         let target = min(max(current + requestedDelta, 0), total)
 
-        coordinator.seek(time: target)
-        sliderValue = target
+        commitSeek(to: target)
         withAnimation(.easeInOut(duration: 0.12)) {
             doubleTapSeekFeedback = KSPlayerSeekFeedback(
                 delta: target - current,
@@ -363,7 +369,15 @@ struct KSPlayerView: View {
     }
 
     private func handleSingleTap() {
-        if isBoosted { endBoost() }
+        if isBoosted {
+            endBoost()
+            return
+        }
+        // A short long-press (~0.4–0.75s) can still trigger SpatialTapGesture
+        // right after finger-up ended boost; do not unexpectedly toggle controls.
+        if CFAbsoluteTimeGetCurrent() - lastBoostEndTime < 0.25 {
+            return
+        }
         withAnimation(.easeInOut(duration: 0.18)) { showsControls.toggle() }
         AppLogger.log("gesture: tap controls=\(showsControls ? "show" : "hide")")
         onControlsVisibilityChanged(showsControls)
@@ -395,18 +409,23 @@ struct KSPlayerView: View {
         scheduleAutoHide()
         SystemVolumeController.acquire()
         volumeObserver.start()
-        playbackState.resetForMount()
+        playbackState.markAppear()
         networkSpeedSampler.reset()
         currentSpeedText = nil
-        statusObserver.setPlaybackRequested(shouldAutoPlayCurrentSource ?? autoPlayOnEnter)
         statusObserver.observe(networkSpeedSampler.avPlayer(from: coordinator.playerLayer?.player))
-        startSpeedSampling()
         handleWaitingChanged(statusObserver.isWaitingForPlayback)
         AppLogger.log("player mount autoPlayOnEnter=\(autoPlayOnEnter) ksAutoPlay=\(KSOptions.isAutoPlay)")
     }
 
     private func handlePlayerDisappear() {
+        playbackState.markDisappear()
         hideControlsTask?.cancel()
+        longPressTask?.cancel()
+        longPressTask = nil
+        if isBoosted { endBoost() }
+        dragState = .none
+        hasMovedToSwipe = false
+        isPinching = false
         SystemVolumeController.release()
         volumeObserver.stop()
         physicalVolumeHUDHideTask?.cancel()
@@ -420,6 +439,7 @@ struct KSPlayerView: View {
         ignoresCurrentSwipe = false
         loadingHUDController.cancel()
         adaptiveQualityController.clearNotice()
+        statusObserver.observe(nil)
         coordinator.playerLayer?.pause()
     }
 
@@ -428,14 +448,19 @@ struct KSPlayerView: View {
             if statusObserver.phase == .buffering {
                 handleRebufferTransition(isBuffering: true)
             }
+            startSpeedSampling()
         } else {
             handleRebufferTransition(isBuffering: false)
+            speedSampleTask?.cancel()
+            speedSampleTask = nil
+            currentSpeedText = nil
         }
         loadingHUDController.update(isWaiting: waiting)
     }
 
     private func handlePhysicalVolumeChanged() {
-        guard dragState != .volume else { return }
+        guard dragState != .volume,
+              CFAbsoluteTimeGetCurrent() - lastVolumeSwipeEndTime > 0.6 else { return }
         physicalVolumeHUDActive = true
         physicalVolumeHUDHideTask?.cancel()
         physicalVolumeHUDHideTask = Task { @MainActor in
@@ -464,12 +489,14 @@ struct KSPlayerView: View {
     // MARK: - Network speed sampling
 
     private func startSpeedSampling() {
-        speedSampleTask?.cancel()
+        guard speedSampleTask == nil else { return }
         speedSampleTask = Task { @MainActor in
             while !Task.isCancelled {
-                currentSpeedText = networkSpeedSampler.sample(
-                    player: coordinator.playerLayer?.player
-                )
+                if loadingHUDController.isVisible {
+                    currentSpeedText = networkSpeedSampler.sample(
+                        player: coordinator.playerLayer?.player
+                    )
+                }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
@@ -488,8 +515,10 @@ struct KSPlayerView: View {
             bufferedFraction: statusObserver.bufferedFraction,
             allowsTapSeeking: tapProgressBarToSeek,
             savedPlaybackRate: $savedPlaybackRate,
+            seekGuardUntil: seekGuardUntil,
             onBack: onBack,
             onTogglePlayPause: togglePlayPause,
+            onCommitSeek: commitSeek(to:),
             onSelectSource: { switchPlaybackSource(to: $0, automatically: false) },
             onCancelAutoHide: { hideControlsTask?.cancel() },
             onScheduleAutoHide: scheduleAutoHide
@@ -497,7 +526,8 @@ struct KSPlayerView: View {
     }
 
     private var boostHint: some View {
-        KSPlayerBoostHint(rate: effectiveBoostRate)
+        let topPad: CGFloat = isFullscreen ? max(12, KSPlayerSafeArea.windowInsets.top + 4) : 12
+        return KSPlayerBoostHint(rate: effectiveBoostRate, topPadding: topPad)
     }
 
     /// HUD displayed while a swipe gesture is active. Seek feedback is aligned
@@ -533,16 +563,18 @@ struct KSPlayerView: View {
         target: TimeInterval,
         total: TimeInterval
     ) -> some View {
-        VStack {
+        let topPad: CGFloat = isFullscreen ? max(12, KSPlayerSafeArea.windowInsets.top + 4) : 12
+        return VStack {
             KSPlayerSeekHUD(delta: delta, target: target, total: total)
             Spacer()
         }
-        .padding(.top, 12)
+        .padding(.top, topPad)
         .allowsHitTesting(false)
     }
 
     private var emptyPlaceholder: some View {
-        KSPlayerEmptyPlaceholder()
+        let insets = isFullscreen ? KSPlayerSafeArea.windowInsets : .zero
+        return KSPlayerEmptyPlaceholder()
             .overlay(alignment: .topLeading) {
                 KSPlayerIconButton(
                     systemImage: "chevron.backward",
@@ -554,7 +586,8 @@ struct KSPlayerView: View {
                         onBack()
                     }
                 }
-                .padding(8)
+                .padding(.top, max(8, insets.top))
+                .padding(.leading, max(8, insets.left))
             }
     }
 
@@ -601,9 +634,8 @@ struct KSPlayerView: View {
     }
 
     private func retryPlayback() {
-        guard let source = activeSource, let url = URL(string: source.url),
-              let layer = coordinator.playerLayer else { return }
-        let current = max(layer.player.currentPlaybackTime, sliderValue)
+        guard let source = activeSource, let url = URL(string: source.url) else { return }
+        let current = max(coordinator.playerLayer?.player.currentPlaybackTime ?? 0, sliderValue)
         playbackResumeSeconds = current
         shouldAutoPlayCurrentSource = true
         savedPlaybackRate = coordinator.playbackRate
@@ -613,15 +645,25 @@ struct KSPlayerView: View {
         networkSpeedSampler.reset()
         adaptiveQualityController.resetForNewSource()
 
-        let options = KSPlayerOptionsFactory.make(
-            resumeSeconds: current,
-            autoPlay: true,
-            playbackRate: savedPlaybackRate,
-            referer: AppDomain.currentHomeURL
-        )
-        layer.set(url: url, options: options)
-        layer.play()
+        if let layer = coordinator.playerLayer {
+            let options = KSPlayerOptionsFactory.make(
+                resumeSeconds: current,
+                autoPlay: true,
+                playbackRate: savedPlaybackRate,
+                referer: AppDomain.currentHomeURL
+            )
+            layer.set(url: url, options: options)
+            layer.play()
+        } else {
+            reloadNonce += 1
+        }
         AppLogger.log("player retry source=\(source.label) resume=\(current)")
+    }
+
+    private func commitSeek(to target: TimeInterval) {
+        seekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.8
+        sliderValue = target
+        coordinator.seek(time: target)
     }
 
     private func handleRebufferTransition(isBuffering: Bool) {
@@ -647,15 +689,11 @@ struct KSPlayerView: View {
         // swiping up from the home indicator to go home doesn't seek.
         // Only meaningful in fullscreen (where the player covers those
         // areas), but harmless in inline.
-        let topInset: CGFloat = 50
-        let bottomInset: CGFloat = 34
-        // Also reserve the left and right edges so a user starting a
-        // swipe-to-go-back gesture (iOS UINavigationController interactive
-        // pop) along the left edge doesn't get hijacked into a horizontal
-        // seek. The right inset mirrors this for symmetry and to leave
-        // room for any future system right-edge gesture.
-        let leftInset: CGFloat = 24
-        let rightInset: CGFloat = 24
+        let safeInsets = isFullscreen ? KSPlayerSafeArea.windowInsets : .zero
+        let topInset: CGFloat = isFullscreen ? max(44, safeInsets.top) : 16
+        let bottomInset: CGFloat = isFullscreen ? max(34, safeInsets.bottom) : 16
+        let leftInset: CGFloat = max(24, safeInsets.left)
+        let rightInset: CGFloat = max(24, safeInsets.right)
         let startY = value.startLocation.y
         let startX = value.startLocation.x
         if startY < topInset || startY > size.height - bottomInset {
@@ -795,10 +833,10 @@ struct KSPlayerView: View {
         if dragState == .seek {
             // Commit the seek only on release; intermediate drag positions
             // were preview-only via the HUD.
-            coordinator.seek(time: dragTargetProgressSeconds)
-            // Sync slider too so it doesn't snap back to the pre-drag value.
-            sliderValue = dragTargetProgressSeconds
+            commitSeek(to: dragTargetProgressSeconds)
             isSliderEditing = false
+        } else if dragState == .volume {
+            lastVolumeSwipeEndTime = CFAbsoluteTimeGetCurrent()
         }
         // Hide HUD with a small fade.
         withAnimation(.easeOut(duration: 0.2)) {
@@ -829,6 +867,7 @@ struct KSPlayerView: View {
 
     private func endBoost() {
         guard isBoosted else { return }
+        lastBoostEndTime = CFAbsoluteTimeGetCurrent()
         coordinator.playbackRate = savedPlaybackRate
         AppLogger.log("gesture: long-press boost end")
         withAnimation(.easeInOut(duration: 0.15)) { isBoosted = false }

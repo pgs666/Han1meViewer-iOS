@@ -132,6 +132,7 @@ struct KSPlayerSeekHUD: View {
 
 struct KSPlayerBoostHint: View {
     let rate: Float
+    var topPadding: CGFloat = 12
 
     var body: some View {
         VStack {
@@ -145,7 +146,7 @@ struct KSPlayerBoostHint: View {
                     .foregroundStyle(.white)
                 Spacer()
             }
-            .padding(.top, 12)
+            .padding(.top, topPadding)
             Spacer()
         }
     }

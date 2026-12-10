@@ -12,6 +12,7 @@ struct VideoDetailView: View {
     @State private var isPlayerFullscreen = false
     @State private var pushedSeriesVideoCode: String?
     @State private var isPushingSeriesVideo = false
+    @State private var orientationWorkItem: DispatchWorkItem?
     /// Natural size of the loaded video (reported by KSPlayer the first time
     /// the underlying player gets a non-zero presentation size). Used to
     /// decide whether fullscreen should lock the device to portrait or
@@ -48,6 +49,7 @@ struct VideoDetailView: View {
                         videoFeature: videoFeature,
                         commentFeature: commentFeature
                     )
+                    .id(pushedSeriesVideoCode)
                 }
             }
             // Navigation bar (and its system back button) is hidden the
@@ -76,8 +78,8 @@ struct VideoDetailView: View {
                 viewModel.loadIfNeeded(videoCode: videoCode)
             }
             .onDisappear {
-                // KSPlayer pauses itself in its own .onDisappear; the
-                // detail VM no longer owns a player.
+                orientationWorkItem?.cancel()
+                orientationWorkItem = nil
                 if isPlayerFullscreen {
                     AppOrientationController.shared.unlockAfterFullscreen()
                 }
@@ -89,57 +91,57 @@ struct VideoDetailView: View {
             // The HUD self-dismisses 1.2s after appearing (see .task
             // modifier on the inner view that's keyed on the message id).
             .overlay(alignment: .center) {
-                if let actionMessage = viewModel.actionMessage {
-                    AppleStyleHUD(
-                        systemImage: actionMessage.systemImage,
-                        message: actionMessage.message
-                    )
-                    .transition(
-                        .scale(scale: 0.85)
-                        .combined(with: .opacity)
-                    )
-                    .allowsHitTesting(false)
-                    .task(id: actionMessage.id) {
-                        // Auto-dismiss timer. The .task is keyed on the
-                        // message id so consecutive HUDs (e.g. user
-                        // mashes the favorite button) reset the timer
-                        // rather than dismissing early.
-                        try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        // Make sure we're still showing the same message;
-                        // if the user fired another action mid-sleep, the
-                        // task is cancelled and we don't clear theirs.
-                        if viewModel.actionMessage?.id == actionMessage.id {
-                            withAnimation(.easeOut(duration: 0.25)) {
-                                viewModel.actionMessage = nil
+                ZStack {
+                    if let actionMessage = viewModel.actionMessage {
+                        AppleStyleHUD(
+                            systemImage: actionMessage.systemImage,
+                            message: actionMessage.message
+                        )
+                        .transition(
+                            .scale(scale: 0.85)
+                            .combined(with: .opacity)
+                        )
+                        .allowsHitTesting(false)
+                        .task(id: actionMessage.id) {
+                            // Auto-dismiss timer. The .task is keyed on the
+                            // message id so consecutive HUDs (e.g. user
+                            // mashes the favorite button) reset the timer
+                            // rather than dismissing early.
+                            try? await Task.sleep(nanoseconds: 1_200_000_000)
+                            // Make sure we're still showing the same message;
+                            // if the user fired another action mid-sleep, the
+                            // task is cancelled and we don't clear theirs.
+                            if viewModel.actionMessage?.id == actionMessage.id {
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    viewModel.actionMessage = nil
+                                }
                             }
                         }
                     }
                 }
+                .animation(.spring(response: 0.32, dampingFraction: 0.78), value: viewModel.actionMessage?.id)
             }
-            .animation(.spring(response: 0.32, dampingFraction: 0.78), value: viewModel.actionMessage?.id)
             .onValueChange(of: isPlayerFullscreen) { newValue in
-                // The fullscreen toggle button wraps `isPlayerFullscreen.toggle()`
-                // in `withAnimation(.easeInOut(duration: 0.25))` so the
-                // player frame can animate from inline 16:9 to fill-screen.
-                // If we synchronously trigger AppOrientationController here,
-                // UIKit fires a size-class / size change in the middle of
-                // SwiftUI's animation transaction, and SwiftUI cancels the
-                // running frame animation in favour of laying out for the
-                // new orientation — the user perceives this as the animation
-                // "going missing". Defer the orientation change until just
-                // after the SwiftUI animation has completed (~0.30s, slightly
-                // longer than the 0.25s curve to be safe). The player has
-                // already animated to its new size by then; the subsequent
-                // orientation rotation is its own UIKit-driven animation
-                // and doesn't fight with SwiftUI.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                    if newValue {
-                        AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
-                    } else {
-                        AppOrientationController.shared.unlockAfterFullscreen()
-                    }
+                scheduleOrientationUpdate(fullscreen: newValue)
+            }
+            .onValueChange(of: videoNaturalSize) { _ in
+                if isPlayerFullscreen {
+                    AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
                 }
             }
+    }
+
+    private func scheduleOrientationUpdate(fullscreen: Bool) {
+        orientationWorkItem?.cancel()
+        let workItem = DispatchWorkItem {
+            if fullscreen {
+                AppOrientationController.shared.lockForFullscreen(to: fullscreenOrientation)
+            } else {
+                AppOrientationController.shared.unlockAfterFullscreen()
+            }
+        }
+        orientationWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: workItem)
     }
 
     /// Decides whether the player should rotate to landscape or stay in
@@ -217,13 +219,15 @@ struct VideoDetailView: View {
                                 )
                             )
 
-                        if !isPlayerFullscreen {
-                            // showsRelated=false on iPad regular landscape because the
-                            // dedicated right sidebar already shows related videos —
-                            // duplicating them in the bottom scroll would be redundant.
-                            belowPlayerPager(snapshot: snapshot, showsRelated: !isWide)
-                                .frame(maxHeight: .infinity)
-                        }
+                        // Keep belowPlayerPager mounted in fullscreen so scroll
+                        // position, expanded description, and comment state are
+                        // preserved when exiting fullscreen.
+                        belowPlayerPager(snapshot: snapshot, showsRelated: !isWide)
+                            .frame(height: isPlayerFullscreen ? 0 : nil)
+                            .frame(maxHeight: isPlayerFullscreen ? 0 : .infinity)
+                            .opacity(isPlayerFullscreen ? 0 : 1)
+                            .allowsHitTesting(!isPlayerFullscreen)
+                            .clipped()
                     }
                     .frame(width: leftWidth)
 
@@ -310,13 +314,14 @@ struct VideoDetailView: View {
                     },
                     onShowMessage: { viewModel.showActionMessage($0) },
                     onOpenSeriesVideo: {
+                        guard !isPushingSeriesVideo else { return }
                         pushedSeriesVideoCode = $0
                         isPushingSeriesVideo = true
                     },
                     showsRelated: showsRelated
                 )
                 .padding(.top, 16)
-                .padding(.bottom, 24)
+                .padding(.bottom, 44)
             }
             .refreshable {
                 await viewModel.refresh(videoCode: videoCode)

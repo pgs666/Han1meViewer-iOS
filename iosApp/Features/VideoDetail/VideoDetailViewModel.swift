@@ -48,13 +48,19 @@ final class VideoDetailViewModel: ObservableObject {
 
     func refresh(videoCode: String) async {
         loadTask?.cancel()
-        loadedVideoCode = nil
-        lastSavedPlaybackMillis = nil
+        let keepExistingLoaded: Bool
+        if case .loaded = state, loadedVideoCode == videoCode {
+            keepExistingLoaded = true
+        } else {
+            keepExistingLoaded = false
+            loadedVideoCode = nil
+            lastSavedPlaybackMillis = nil
+        }
         loadingVideoCode = videoCode
-        await loadVideo(videoCode: videoCode)
+        await loadVideo(videoCode: videoCode, preserveLoadedOnFailure: keepExistingLoaded)
     }
 
-    private func loadVideo(videoCode: String) async {
+    private func loadVideo(videoCode: String, preserveLoadedOnFailure: Bool = false) async {
         defer {
             if loadingVideoCode == videoCode {
                 loadingVideoCode = nil
@@ -74,7 +80,12 @@ final class VideoDetailViewModel: ObservableObject {
         } catch {
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
             AppLogger.log("video load failed v=\(videoCode): errorCode=\((error as NSError).code)")
-            state = .failed(ErrorMessage.userFriendly(error))
+            let message = ErrorMessage.userFriendly(error)
+            if preserveLoadedOnFailure, case .loaded = state {
+                actionMessage = VideoActionMessage(message: message, kind: .failure)
+            } else {
+                state = .failed(message)
+            }
         }
     }
 

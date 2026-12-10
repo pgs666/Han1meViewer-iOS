@@ -47,12 +47,20 @@ final class CommentViewModel: ObservableObject {
 
     private let feature: CommentFeature
     private let videoCode: String
+    let reportReasons: [ReportReasonRow]
     private var loadTask: Task<Void, Never>?
     private var requestGeneration = 0
 
     init(feature: CommentFeature, videoCode: String) {
         self.feature = feature
         self.videoCode = videoCode
+        let count = Int(feature.reportReasonCount())
+        self.reportReasons = (0..<count).compactMap { index in
+            guard let reason = feature.reportReasonAt(index: Int32(index)) else {
+                return nil
+            }
+            return ReportReasonRow(reason)
+        }
     }
 
     deinit {
@@ -227,10 +235,11 @@ final class CommentViewModel: ObservableObject {
         }
 
         runAction(id: "report-\(comment.id)") {
+            let redirect = self.videoPageURL?.absoluteString ?? "https://hanime1.me/watch?v=\(self.videoCode)"
             try await self.feature.reportComment(
                 currentUserId: snapshot.currentUserId,
                 csrfToken: snapshot.csrfToken,
-                redirectUrl: "https://hanime1.me/watch?v=\(self.videoCode)",
+                redirectUrl: redirect,
                 comment: comment.snapshot,
                 reason: reason.value
             )
@@ -270,16 +279,6 @@ final class CommentViewModel: ObservableObject {
             return
         }
         sortedComments = sortedComments(for: snapshot)
-    }
-
-    var reportReasons: [ReportReasonRow] {
-        let count = Int(feature.reportReasonCount())
-        return (0..<count).compactMap { index in
-            guard let reason = feature.reportReasonAt(index: Int32(index)) else {
-                return nil
-            }
-            return ReportReasonRow(reason)
-        }
     }
 
     private var currentSnapshot: CommentThreadScreenSnapshot? {

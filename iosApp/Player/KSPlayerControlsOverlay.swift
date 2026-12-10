@@ -14,13 +14,16 @@ struct KSPlayerControlsOverlay: View {
     let bufferedFraction: Double
     let allowsTapSeeking: Bool
     @Binding var savedPlaybackRate: Float
+    let seekGuardUntil: CFAbsoluteTime
     let onBack: () -> Void
     let onTogglePlayPause: () -> Void
+    let onCommitSeek: (TimeInterval) -> Void
     let onSelectSource: (VideoPlaybackSourceRow) -> Void
     let onCancelAutoHide: () -> Void
     let onScheduleAutoHide: () -> Void
 
     var body: some View {
+        let insets = isFullscreen ? KSPlayerSafeArea.windowInsets : .zero
         ZStack {
             LinearGradient(
                 colors: [.black.opacity(0.5), .clear, .black.opacity(0.55)],
@@ -34,8 +37,10 @@ struct KSPlayerControlsOverlay: View {
                 Spacer()
                 bottomBar
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.leading, max(12, insets.left))
+            .padding(.trailing, max(12, insets.right))
+            .padding(.top, max(10, insets.top))
+            .padding(.bottom, max(10, insets.bottom))
             .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,20 +107,30 @@ struct KSPlayerControlsOverlay: View {
                         onCancelAutoHide()
                     } else {
                         isSliderEditing = false
-                        coordinator.seek(time: sliderValue)
+                        onCommitSeek(sliderValue)
                         onScheduleAutoHide()
                     }
+                },
+                onTapSeek: { target in
+                    isSliderEditing = false
+                    sliderValue = target
+                    onCommitSeek(target)
+                    onScheduleAutoHide()
                 }
             )
             .frame(maxWidth: .infinity)
             .onAppear {
-                if !isSliderEditing {
+                if !isSliderEditing && CFAbsoluteTimeGetCurrent() >= seekGuardUntil {
                     sliderValue = TimeInterval(coordinator.timemodel.currentTime)
                 }
             }
             .onReceive(coordinator.timemodel.$currentTime) { newTime in
                 guard !isSliderEditing else { return }
                 let asTime = TimeInterval(newTime)
+                // Ignore stale pre-seek emissions while an async seek is in flight.
+                if CFAbsoluteTimeGetCurrent() < seekGuardUntil && abs(asTime - sliderValue) > 1.5 {
+                    return
+                }
                 if abs(asTime - sliderValue) > 0.5 {
                     sliderValue = asTime
                 }
@@ -200,10 +215,19 @@ private struct KSPlayerBufferedSlider: View {
     let bufferedFraction: Double
     let allowsTapSeeking: Bool
     let onEditingChanged: (Bool) -> Void
+    let onTapSeek: (TimeInterval) -> Void
     @State private var sliderWidth: CGFloat = 0
+    @State private var lastTapSeekTime: CFAbsoluteTime = 0
 
     var body: some View {
-        Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
+        Slider(value: $value, in: range, onEditingChanged: { editing in
+            // Avoid a duplicate seek when SpatialTapGesture just committed one
+            // on the same touch-up event.
+            if !editing && CFAbsoluteTimeGetCurrent() - lastTapSeekTime < 0.15 {
+                return
+            }
+            onEditingChanged(editing)
+        })
             .tint(.white)
             .overlay {
                 GeometryReader { proxy in
@@ -243,9 +267,10 @@ private struct KSPlayerBufferedSlider: View {
                         let horizontalInset: CGFloat = 10
                         let usableWidth = max(sliderWidth - horizontalInset * 2, 1)
                         let fraction = min(max((tap.location.x - horizontalInset) / usableWidth, 0), 1)
-                        value = range.lowerBound
+                        let target = range.lowerBound
                             + TimeInterval(fraction) * (range.upperBound - range.lowerBound)
-                        onEditingChanged(false)
+                        lastTapSeekTime = CFAbsoluteTimeGetCurrent()
+                        onTapSeek(target)
                     }
             )
             .accessibilityLabel(Text("播放进度"))

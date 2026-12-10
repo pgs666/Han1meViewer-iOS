@@ -241,14 +241,20 @@ private struct ActionButtonRow: View {
                 if snapshot.myListItems.isEmpty {
                     onShowMessage(String(localized: "video.action.playlist.empty"))
                 } else {
-                    isShowingMyList = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                        isShowingMyList = true
+                    }
                 }
             }
             Button("下载") {
                 if downloadableSources.isEmpty {
                     if let downloadURL { openURL(downloadURL) }
                 } else {
-                    isShowingDownloadQuality = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                        isShowingDownloadQuality = true
+                    }
                 }
             }
             if snapshot.originalComic?.isEmpty == false {

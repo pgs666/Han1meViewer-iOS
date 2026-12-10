@@ -181,7 +181,7 @@ final class AVPlayerStatusObserver: ObservableObject {
             )
         }
         let newValue = min(max(bufferedUntil / totalTime, 0), 1)
-        if abs(newValue - bufferedFraction) > 0.001 {
+        if abs(newValue - bufferedFraction) > 0.01 {
             bufferedFraction = newValue
         }
     }

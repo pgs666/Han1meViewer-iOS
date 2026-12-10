@@ -2,11 +2,12 @@ import SwiftUI
 
 struct CommentRepliesView: View {
     @StateObject private var viewModel: CommentRepliesViewModel
+    @ObservedObject private var commentViewModel: CommentViewModel
     @State private var reportTarget: CommentRow?
     @State private var replyTarget: CommentRow?
-    @State private var replyText = ""
 
     init(comment: CommentRow, commentViewModel: CommentViewModel) {
+        self.commentViewModel = commentViewModel
         _viewModel = StateObject(
             wrappedValue: CommentRepliesViewModel(
                 comment: comment,
@@ -22,14 +23,22 @@ struct CommentRepliesView: View {
                 .navigationBarTitleDisplayMode(.inline)
         }
         .task { await viewModel.load() }
+        .alert("提示", isPresented: actionMessageBinding) {
+            Button("好", role: .cancel) { commentViewModel.actionMessage = nil }
+        } message: {
+            Text(commentViewModel.actionMessage ?? "")
+        }
         .sheet(item: $replyTarget) { comment in
             CommentComposerView(
                 title: "回复 \(comment.username)",
-                text: $replyText,
+                initialText: "@\(comment.username) ",
                 placeholder: "输入回复",
                 submitTitle: "回复",
-                onCancel: clearReply,
-                onSubmit: { submitReply(to: comment) }
+                errorMessage: $commentViewModel.actionMessage,
+                onCancel: { replyTarget = nil },
+                onSubmit: { text in
+                    await viewModel.submitReply(to: comment, text: text)
+                }
             )
             .presentationDragIndicator(.visible)
         }
@@ -64,9 +73,9 @@ struct CommentRepliesView: View {
         case .loaded(let replies):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    commentRow(viewModel.displayedComment)
+                    commentRow(viewModel.displayedComment, showsRepliesButton: false)
                     ForEach(replies.comments) { reply in
-                        commentRow(reply)
+                        commentRow(reply, showsRepliesButton: false)
                     }
                 }
                 .padding()
@@ -74,11 +83,12 @@ struct CommentRepliesView: View {
         }
     }
 
-    private func commentRow(_ comment: CommentRow) -> some View {
+    private func commentRow(_ comment: CommentRow, showsRepliesButton: Bool) -> some View {
         CommentRowView(
             comment: comment,
-            isRunningLike: viewModel.isRunningLike(comment),
-            onReply: { presentReply(to: comment) },
+            isRunningLike: commentViewModel.runningActionIDs.contains("like-\(comment.id)"),
+            showsRepliesButton: showsRepliesButton,
+            onReply: { replyTarget = comment },
             onShowReplies: {},
             onLike: { Task { await viewModel.like(comment, isPositive: true) } },
             onDislike: { Task { await viewModel.like(comment, isPositive: false) } },
@@ -86,22 +96,11 @@ struct CommentRepliesView: View {
         )
     }
 
-    private func presentReply(to comment: CommentRow) {
-        replyText = "@\(comment.username) "
-        replyTarget = comment
-    }
-
-    private func submitReply(to comment: CommentRow) {
-        let text = replyText
-        Task {
-            guard await viewModel.submitReply(to: comment, text: text) else { return }
-            clearReply()
-        }
-    }
-
-    private func clearReply() {
-        replyTarget = nil
-        replyText = ""
+    private var actionMessageBinding: Binding<Bool> {
+        Binding(
+            get: { replyTarget == nil && commentViewModel.actionMessage != nil },
+            set: { if !$0 { commentViewModel.actionMessage = nil } }
+        )
     }
 
     private var reportDialogBinding: Binding<Bool> {
