@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var activeConfirmation: SettingsConfirmation?
     @State private var resultMessage: String?
     @State private var cacheSizeText = String(localized: "计算中…")
-    @State private var crashReportSummary = CrashReporter.latestReportSummary()
+    @State private var crashReportSummary: String? = nil
     @AppStorage(AppLogger.enabledKey) private var diagnosticLoggingEnabled = true
     @State private var logSizeText = "—"
     @State private var selectedDomain = AppDomain.usesCustomMirror
@@ -120,12 +120,13 @@ struct SettingsView: View {
         }
         .task {
             await refreshCacheSize()
-            refreshLogSize()
+            await refreshLogSize()
+            crashReportSummary = await CrashReporter.latestReportSummaryAsync()
         }
     }
 
-    private func refreshLogSize() {
-        let bytes = AppLogger.totalSizeBytes()
+    private func refreshLogSize() async {
+        let bytes = await AppLogger.totalSizeBytesAsync()
         logSizeText = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
@@ -471,8 +472,10 @@ struct SettingsView: View {
             }
 
             Button(role: .destructive) {
-                AppLogger.clear()
-                refreshLogSize()
+                Task {
+                    await AppLogger.clearAsync()
+                    await refreshLogSize()
+                }
             } label: {
                 Text("清除日志")
             }

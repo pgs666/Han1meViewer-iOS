@@ -99,8 +99,8 @@ class SharedAppEnvironment(
     private val currentUserIdCacheToken = AtomicReference(Any())
     private val currentUserIdLock = Mutex()
 
-    fun webLoginFeature(): WebLoginFeature {
-        return WebLoginFeature(
+    private val cachedWebLoginFeature by lazy {
+        WebLoginFeature(
             sessionStore = sessionStore,
             homeRepository = homeRepository,
             onSessionCleared = ::clearCachedCurrentUserId,
@@ -109,12 +109,12 @@ class SharedAppEnvironment(
         )
     }
 
-    fun cloudflareFeature(): CloudflareFeature {
-        return CloudflareFeature(sessionStore)
+    private val cachedCloudflareFeature by lazy {
+        CloudflareFeature(sessionStore)
     }
 
-    fun homeFeature(): HomeFeature {
-        return HomeFeature(
+    private val cachedHomeFeature by lazy {
+        HomeFeature(
             repository = homeRepository,
             sessionStore = sessionStore,
             onSessionCleared = ::clearCachedCurrentUserId,
@@ -124,66 +124,90 @@ class SharedAppEnvironment(
         )
     }
 
-    fun followingFeature(): FollowingFeature {
-        return FollowingFeature(followingRepository)
+    private val cachedFollowingFeature by lazy {
+        FollowingFeature(followingRepository)
     }
 
-    fun searchFeature(): SearchFeature {
-        return SearchFeature(
+    private val cachedSearchFeature by lazy {
+        SearchFeature(
             repository = searchRepository,
             historyStore = searchHistoryStore,
         )
     }
 
-    fun videoFeature(): VideoFeature {
-        return VideoFeature(
+    private val cachedVideoFeature by lazy {
+        VideoFeature(
             repository = videoRepository,
             watchHistoryStore = watchHistoryStore,
         )
     }
 
-    fun commentFeature(): CommentFeature {
-        return CommentFeature(commentRepository)
+    private val cachedCommentFeature by lazy {
+        CommentFeature(commentRepository)
     }
 
-    fun watchHistoryFeature(): WatchHistoryFeature {
-        return WatchHistoryFeature(watchHistoryStore)
+    private val cachedWatchHistoryFeature by lazy {
+        WatchHistoryFeature(watchHistoryStore)
     }
 
-    /// Direct access to the download metadata store. The iOS layer owns
-    /// the actual byte transfer (foreground URLSession) and uses this
-    /// store only to persist the task list / progress / state.
-    fun downloadStore(): DownloadStore = downloadStore
-
-    fun onlineWatchHistoryFeature(): OnlineWatchHistoryFeature {
-        return OnlineWatchHistoryFeature(
+    private val cachedOnlineWatchHistoryFeature by lazy {
+        OnlineWatchHistoryFeature(
             currentUserIdProvider = ::resolveCurrentUserId,
             historyRepository = onlineWatchHistoryRepository,
         )
     }
 
-    fun watchLaterFeature(): UserVideoListFeature {
-        return UserVideoListFeature(
+    private val cachedWatchLaterFeature by lazy {
+        UserVideoListFeature(
             type = UserVideoListType.WatchLater,
             currentUserIdProvider = ::resolveCurrentUserId,
             listRepository = userVideoListRepository,
         )
     }
 
-    fun favoriteVideoFeature(): UserVideoListFeature {
-        return UserVideoListFeature(
+    private val cachedFavoriteVideoFeature by lazy {
+        UserVideoListFeature(
             type = UserVideoListType.Favorites,
             currentUserIdProvider = ::resolveCurrentUserId,
             listRepository = userVideoListRepository,
         )
     }
 
-    fun userPlaylistFeature(): UserPlaylistFeature {
-        return UserPlaylistFeature(
+    private val cachedUserPlaylistFeature by lazy {
+        UserPlaylistFeature(
             currentUserIdProvider = ::resolveCurrentUserId,
             playlistRepository = userPlaylistRepository,
         )
     }
+
+    fun webLoginFeature(): WebLoginFeature = cachedWebLoginFeature
+
+    fun cloudflareFeature(): CloudflareFeature = cachedCloudflareFeature
+
+    fun homeFeature(): HomeFeature = cachedHomeFeature
+
+    fun followingFeature(): FollowingFeature = cachedFollowingFeature
+
+    fun searchFeature(): SearchFeature = cachedSearchFeature
+
+    fun videoFeature(): VideoFeature = cachedVideoFeature
+
+    fun commentFeature(): CommentFeature = cachedCommentFeature
+
+    fun watchHistoryFeature(): WatchHistoryFeature = cachedWatchHistoryFeature
+
+    /// Direct access to the download metadata store. The iOS layer owns
+    /// the actual byte transfer (foreground URLSession) and uses this
+    /// store only to persist the task list / progress / state.
+    fun downloadStore(): DownloadStore = downloadStore
+
+    fun onlineWatchHistoryFeature(): OnlineWatchHistoryFeature = cachedOnlineWatchHistoryFeature
+
+    fun watchLaterFeature(): UserVideoListFeature = cachedWatchLaterFeature
+
+    fun favoriteVideoFeature(): UserVideoListFeature = cachedFavoriteVideoFeature
+
+    fun userPlaylistFeature(): UserPlaylistFeature = cachedUserPlaylistFeature
 
     fun playlistVideoListFeature(listCode: String): PlaylistVideoListFeature {
         return PlaylistVideoListFeature(

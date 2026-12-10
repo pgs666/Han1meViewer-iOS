@@ -64,6 +64,7 @@ extension View {
 private struct HidesTabBarModifier: ViewModifier {
     @Environment(\.tabBarVisibility) private var injected: TabBarVisibilityController?
     @StateObject private var fallback = TabBarVisibilityController()
+    @State private var didAcquireHidden = false
 
     private var controller: TabBarVisibilityController { injected ?? fallback }
 
@@ -72,9 +73,20 @@ private struct HidesTabBarModifier: ViewModifier {
             content
                 // Animate BOTH directions. NavigationStack's push transition
                 // does NOT carry a tab-bar slide for free, so we drive it
-                // explicitly via withAnimation in the controller.
-                .onAppear { controller.acquireHidden(animated: true) }
-                .onDisappear { controller.release(animated: true) }
+                // explicitly via withAnimation in the controller. Guard with
+                // `didAcquireHidden` so a cancelled interactive back-swipe
+                // (which re-fires `.onAppear` without `.onDisappear`) never
+                // leaks `hiddenRequesters`.
+                .onAppear {
+                    guard !didAcquireHidden else { return }
+                    didAcquireHidden = true
+                    controller.acquireHidden(animated: true)
+                }
+                .onDisappear {
+                    guard didAcquireHidden else { return }
+                    didAcquireHidden = false
+                    controller.release(animated: true)
+                }
         } else {
             // iPadOS 16: the controller-driven container approach corrupts
             // layout. Fall back to direct destination-level hide.

@@ -25,10 +25,19 @@ enum AppLogger {
     private static let retention: TimeInterval = 7 * 24 * 3600 // 7 days
 
     private static let queue = DispatchQueue(label: "com.han1meviewer.applogger")
+    // Accessed exclusively on `queue` to guarantee thread safety.
     private static let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         return f
+    }()
+    private static var didPruneThisSession = false
+
+    private static let cachedLogsDirectory: URL = {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = docs.appendingPathComponent("Logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }()
 
     static var isEnabled: Bool {
@@ -39,52 +48,82 @@ enum AppLogger {
     /// Records one breadcrumb. No-op when logging is disabled.
     static func log(_ message: String) {
         guard isEnabled else { return }
-        let line = "[\(isoFormatter.string(from: Date()))] \(redact(message))\n"
+        let timestamp = Date()
         queue.async {
-            appendAndRotate(line)
-            pruneOldFiles()
+            let line = "[\(isoFormatter.string(from: timestamp))] \(redact(message))\n"
+            let rotated = appendAndRotate(line)
+            if rotated || !didPruneThisSession {
+                didPruneThisSession = true
+                pruneOldFiles()
+            }
         }
     }
 
     /// Directory shown in Files → On My iPhone/iPad → Han1meViewer → Logs.
     static func logsDirectory() -> URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = docs.appendingPathComponent("Logs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        cachedLogsDirectory
     }
 
     /// Clears every diagnostic log file.
     static func clear() {
         queue.async {
-            let dir = logsDirectory()
-            let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            for url in urls { try? FileManager.default.removeItem(at: url) }
+            clearOnQueue()
+        }
+    }
+
+    static func clearAsync() async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                clearOnQueue()
+                continuation.resume()
+            }
         }
     }
 
     /// Approximate total size of the logs on disk (for the settings row).
     static func totalSizeBytes() -> Int {
-        let dir = logsDirectory()
+        queue.sync {
+            totalSizeBytesOnQueue()
+        }
+    }
+
+    static func totalSizeBytesAsync() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: totalSizeBytesOnQueue())
+            }
+        }
+    }
+
+    // MARK: - Internals
+
+    private static func clearOnQueue() {
+        let dir = cachedLogsDirectory
+        let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        for url in urls { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private static func totalSizeBytesOnQueue() -> Int {
+        let dir = cachedLogsDirectory
         let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
         return urls.reduce(0) { sum, url in
             sum + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
     }
 
-    // MARK: - Internals
-
     private static var currentFileURL: URL {
-        logsDirectory().appendingPathComponent("app.log")
+        cachedLogsDirectory.appendingPathComponent("app.log")
     }
 
     private static func rolledFileURL(_ index: Int) -> URL {
-        logsDirectory().appendingPathComponent("app.\(index).log")
+        cachedLogsDirectory.appendingPathComponent("app.\(index).log")
     }
 
-    private static func appendAndRotate(_ line: String) {
+    @discardableResult
+    private static func appendAndRotate(_ line: String) -> Bool {
         let url = currentFileURL
         let fm = FileManager.default
+        var didRotate = false
 
         // Rotate if the current file would exceed the cap.
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxFileBytes {
@@ -99,9 +138,10 @@ enum AppLogger {
             }
             try? fm.removeItem(at: rolledFileURL(1))
             try? fm.moveItem(at: url, to: rolledFileURL(1))
+            didRotate = true
         }
 
-        guard let data = line.data(using: .utf8) else { return }
+        guard let data = line.data(using: .utf8) else { return didRotate }
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
@@ -109,6 +149,7 @@ enum AppLogger {
         } else {
             try? data.write(to: url, options: .atomic)
         }
+        return didRotate
     }
 
     private static func pruneOldFiles() {
