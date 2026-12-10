@@ -23,16 +23,18 @@ class SearchFeature(
     suspend fun searchArtist(keyword: String, page: Int): SearchSnapshot {
         val trimmedKeyword = keyword.trim()
         var requestedPage = page
+        var scannedPages = 0
         while (true) {
             val result = repository.search(SearchParams(keyword = trimmedKeyword), requestedPage)
+            scannedPages += 1
             val exactArtistItems = result.items.filter { item ->
                 item.currentArtist?.trim()?.equals(trimmedKeyword, ignoreCase = true) == true
             }
-            if (exactArtistItems.isNotEmpty() || !result.hasNext) {
+            if (exactArtistItems.isNotEmpty() || !result.hasNext || scannedPages >= MAX_ARTIST_SCAN_PAGES) {
                 return PageResult(
                     items = exactArtistItems,
                     page = result.page,
-                    hasNext = result.hasNext,
+                    hasNext = result.hasNext && scannedPages < MAX_ARTIST_SCAN_PAGES,
                 ).toSearchSnapshot()
             }
             requestedPage = result.page + 1
@@ -163,6 +165,7 @@ class SearchFeature(
     private companion object {
         const val HISTORY_DEDUP_FACTOR = 3
         const val ALL_OPTION_KEY = "全部"
+        const val MAX_ARTIST_SCAN_PAGES = 10
     }
 }
 

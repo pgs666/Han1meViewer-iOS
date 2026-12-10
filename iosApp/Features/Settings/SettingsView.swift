@@ -16,6 +16,7 @@ struct SettingsView: View {
         : AppDomain.selectedPresetURL
     @State private var pendingSiteChange: PendingSiteChange?
     @State private var showCustomMirrorWarning = false
+    @State private var showDomainSwitchConfirm = false
 
     // Preferences. Seeded with the REAL stored values in init() so the
     // controls render at their actual positions on first frame. Previously
@@ -107,6 +108,12 @@ struct SettingsView: View {
             Button("取消", role: .cancel, action: cancelDomainSwitch)
             Button("继续", role: .destructive) {
                 showCustomMirrorWarning = false
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    if pendingSiteChange != nil {
+                        showDomainSwitchConfirm = true
+                    }
+                }
             }
         } message: {
             Text("自定义镜像站不一定可用，也可能与主站存在差异。镜像站可读取登录凭据及 Cookie，请只使用可信地址。")
@@ -346,7 +353,7 @@ struct SettingsView: View {
                 }
                 activeConfirmation = .clearCache
             } label: {
-                SettingsNavigationRow(title: "清除缓存（\(cacheSizeText)）", systemImage: "trash")
+                Label("清除缓存（\(cacheSizeText)）", systemImage: "trash")
             }
         } header: {
             Text("缓存")
@@ -418,6 +425,7 @@ struct SettingsView: View {
         guard newDomain != currentSelection else { return }
         selectedDomain = currentSelection
         pendingSiteChange = .preset(newDomain)
+        showDomainSwitchConfirm = true
     }
 
     private func requestCustomMirrorSwitch(_ configuration: CustomMirrorConfiguration) {
@@ -427,8 +435,14 @@ struct SettingsView: View {
             appendPath: AppDomain.appendsCustomMirrorPath
         )
         guard configuration != current else { return }
-        showCustomMirrorWarning = configuration.enabled
         pendingSiteChange = .custom(configuration)
+        if configuration.enabled {
+            showCustomMirrorWarning = true
+            showDomainSwitchConfirm = false
+        } else {
+            showCustomMirrorWarning = false
+            showDomainSwitchConfirm = true
+        }
     }
 
     private func cancelDomainSwitch() {
@@ -437,6 +451,7 @@ struct SettingsView: View {
             : AppDomain.selectedPresetURL
         pendingSiteChange = nil
         showCustomMirrorWarning = false
+        showDomainSwitchConfirm = false
     }
 
     private func confirmDomainSwitch() {
@@ -514,13 +529,13 @@ struct SettingsView: View {
         Button(role: .destructive) {
             activeConfirmation = .clearSearchHistory
         } label: {
-            SettingsNavigationRow(title: "清除搜索历史", systemImage: "magnifyingglass")
+            Label("清除搜索历史", systemImage: "magnifyingglass")
         }
 
         Button(role: .destructive) {
             activeConfirmation = .clearWatchHistory
         } label: {
-            SettingsNavigationRow(title: "清除本地观看历史", systemImage: "clock")
+            Label("清除本地观看历史", systemImage: "clock")
         }
     }
 
@@ -548,7 +563,7 @@ struct SettingsView: View {
 
     private var domainSwitchBinding: Binding<Bool> {
         Binding(
-            get: { pendingSiteChange != nil && !showCustomMirrorWarning },
+            get: { showDomainSwitchConfirm && pendingSiteChange != nil },
             set: { isPresented in
                 if !isPresented {
                     cancelDomainSwitch()
@@ -560,11 +575,17 @@ struct SettingsView: View {
     private func perform(_ confirmation: SettingsConfirmation) {
         switch confirmation {
         case .clearSearchHistory:
-            _ = environment.searchFeature().clearHistory()
-            resultMessage = String(localized: "搜索历史已清除。")
+            let feature = environment.searchFeature()
+            Task {
+                await Task.detached(priority: .utility) { _ = feature.clearHistory() }.value
+                resultMessage = String(localized: "搜索历史已清除。")
+            }
         case .clearWatchHistory:
-            _ = environment.watchHistoryFeature().clear()
-            resultMessage = String(localized: "本地观看历史已清除。")
+            let feature = environment.watchHistoryFeature()
+            Task {
+                await Task.detached(priority: .utility) { _ = feature.clear() }.value
+                resultMessage = String(localized: "本地观看历史已清除。")
+            }
         case .clearCache:
             let oldSize = cacheSizeText
             Task {
@@ -590,6 +611,7 @@ private struct CustomMirrorView: View {
     @State private var validationMessage: String?
     @State private var testResult: CustomMirrorTestResult?
     @State private var isTesting = false
+    @State private var testTask: Task<Void, Never>?
 
     init(
         initialConfiguration: CustomMirrorConfiguration,
@@ -662,6 +684,10 @@ private struct CustomMirrorView: View {
         }
         .navigationTitle("自定义镜像站")
         .hidesTabBarOnAppear()
+        .onDisappear {
+            testTask?.cancel()
+            testTask = nil
+        }
     }
 
     private func save() {
@@ -683,11 +709,15 @@ private struct CustomMirrorView: View {
             validationMessage = String(localized: "请输入有效且直达首页的 HTTPS 地址。")
             return
         }
+        testTask?.cancel()
         validationMessage = nil
         testResult = nil
         isTesting = true
-        Task {
-            testResult = await CustomMirrorTester.test(homeURL: normalized, appendPath: appendPath)
+        let append = appendPath
+        testTask = Task {
+            let result = await CustomMirrorTester.test(homeURL: normalized, appendPath: append)
+            guard !Task.isCancelled else { return }
+            testResult = result
             isTesting = false
         }
     }

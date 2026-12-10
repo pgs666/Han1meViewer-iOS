@@ -47,6 +47,35 @@ struct SearchOptionCatalog: Sendable {
         tagSections = SearchOptionCatalog.loadTagSections(bundle: bundle)
     }
 
+    func resolveGenre(_ key: String) -> SearchFilterOption {
+        genres.firstSearchKey(key) ?? SearchFilterOption(lang: nil, name: key, searchKey: key)
+    }
+
+    func resolveSort(_ key: String) -> SearchFilterOption {
+        sortOptions.firstSearchKey(key) ?? SearchFilterOption(lang: nil, name: key, searchKey: key)
+    }
+
+    func resolveDuration(_ key: String) -> SearchFilterOption {
+        durations.firstSearchKey(key) ?? SearchFilterOption(lang: nil, name: key, searchKey: key)
+    }
+
+    func resolveReleaseDate(_ key: String) -> SearchFilterOption {
+        releaseDates.firstSearchKey(key) ?? SearchFilterOption(lang: nil, name: key, searchKey: key)
+    }
+
+    func resolveBrand(_ key: String) -> SearchFilterOption {
+        brands.firstSearchKey(key) ?? SearchFilterOption(lang: nil, name: key, searchKey: key)
+    }
+
+    func resolveTag(_ key: String) -> SearchFilterOption {
+        for section in tagSections {
+            if let match = section.options.firstSearchKey(key) {
+                return match
+            }
+        }
+        return SearchFilterOption(lang: nil, name: key, searchKey: key)
+    }
+
     private static func loadArray(_ name: String, bundle: Bundle) -> [SearchFilterOption] {
         guard let url = resourceURL(name, bundle: bundle),
               let data = try? Data(contentsOf: url),
@@ -100,13 +129,26 @@ struct SearchFilterOption: Decodable, Hashable, Identifiable, Sendable {
     let name: String?
     let searchKey: String?
 
+    private static let preferredLanguage: String = Locale.preferredLanguages.first?.lowercased() ?? ""
+
     var id: String {
         searchKey ?? displayName
     }
 
+    static func == (lhs: SearchFilterOption, rhs: SearchFilterOption) -> Bool {
+        if let lhsKey = lhs.searchKey, let rhsKey = rhs.searchKey {
+            return lhsKey == rhsKey
+        }
+        return lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(searchKey ?? id)
+    }
+
     var displayName: String {
         if let lang {
-            let locale = Locale.preferredLanguages.first?.lowercased() ?? ""
+            let locale = Self.preferredLanguage
             if locale.hasPrefix("zh-hans") || locale.contains("cn") {
                 return lang.zhHans ?? lang.zhHant ?? lang.en ?? name ?? searchKey ?? ""
             }

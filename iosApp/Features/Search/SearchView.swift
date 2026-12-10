@@ -146,7 +146,7 @@ struct SearchView: View {
                             ForEach(viewModel.history) { item in
                                 Button {
                                     keyword = item.keyword
-                                    viewModel.restoreFromHistory(item)
+                                    viewModel.restoreFromHistory(item, catalog: catalog)
                                 } label: {
                                     HStack {
                                         Image(systemName: "clock.arrow.circlepath")

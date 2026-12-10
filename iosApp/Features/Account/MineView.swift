@@ -41,6 +41,7 @@ struct MineView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .disabled(viewModel.isCheckingLogin)
                     } else {
                         NavigationLink {
                             LoginView(
@@ -137,9 +138,6 @@ struct MineView: View {
             .task {
                 viewModel.refreshLoginState()
             }
-            .onDisappear {
-                viewModel.cancelSessionRefresh()
-            }
             .alert(item: $activeAlert) { alert in
                 switch alert {
                 case .loginSuccess:
@@ -171,6 +169,9 @@ struct MineView: View {
                     )
                 }
             }
+        }
+        .onDisappear {
+            viewModel.cancelSessionRefresh()
         }
     }
 

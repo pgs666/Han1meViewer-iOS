@@ -22,29 +22,47 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         self.searchFeature = searchFeature
     }
 
+    private var historyTask: Task<Void, Never>?
+
+    deinit {
+        historyTask?.cancel()
+    }
+
     override func load() {
         currentRecordHistory = false
         super.load()
     }
 
     func loadHistory() {
-        let snapshot = searchFeature.recentHistory(limit: 12)
-        let count = Int(snapshot.itemCount())
-        history = (0..<count).compactMap { index in
-            guard let item = snapshot.itemAt(index: Int32(index)) else {
-                return nil
-            }
-            return SearchHistoryRow(
-                keyword: item.keyword,
-                filterSummary: item.filterSummary,
-                filterData: item.filterData
-            )
+        historyTask?.cancel()
+        let feature = searchFeature
+        historyTask = Task { [weak self] in
+            let rows = await Task.detached(priority: .userInitiated) { () -> [SearchHistoryRow] in
+                let snapshot = feature.recentHistory(limit: 12)
+                let count = Int(snapshot.itemCount())
+                return (0..<count).compactMap { index in
+                    guard let item = snapshot.itemAt(index: Int32(index)) else {
+                        return nil
+                    }
+                    return SearchHistoryRow(
+                        keyword: item.keyword,
+                        filterSummary: item.filterSummary,
+                        filterData: item.filterData
+                    )
+                }
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.history = rows
         }
     }
 
     func clearHistory() {
-        _ = searchFeature.clearHistory()
+        historyTask?.cancel()
         history = []
+        let feature = searchFeature
+        historyTask = Task.detached(priority: .utility) {
+            _ = feature.clearHistory()
+        }
     }
 
     func showHistory() {
@@ -57,12 +75,14 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         resetPaginationToIdle()
     }
 
-    func restoreFromHistory(_ item: SearchHistoryRow) {
-        // Restore filters from stored JSON
+    func restoreFromHistory(_ item: SearchHistoryRow, catalog: SearchOptionCatalog = .empty) {
+        // Restore filters from stored JSON; reset when the history row had none.
         if !item.filterData.isEmpty,
            let data = item.filterData.data(using: .utf8),
            let restored = try? JSONDecoder().decode(SearchFilterCodable.self, from: data) {
-            filters = restored.toFilterState()
+            filters = restored.toFilterState(catalog: catalog)
+        } else {
+            filters.reset()
         }
         search(keyword: item.keyword, filters: filters)
     }
@@ -195,16 +215,15 @@ struct SearchFilterCodable: Codable {
         )
     }
 
-    func toFilterState() -> SearchFilterState {
+    func toFilterState(catalog: SearchOptionCatalog = .empty) -> SearchFilterState {
         var state = SearchFilterState()
-        // We can only restore the searchKeys; displayName will be resolved from catalog
-        if let genre = genre { state.genre = SearchFilterOption(lang: nil, name: genre, searchKey: genre) }
-        if let sort = sort { state.sort = SearchFilterOption(lang: nil, name: sort, searchKey: sort) }
-        if let duration = duration { state.duration = SearchFilterOption(lang: nil, name: duration, searchKey: duration) }
-        if let releaseDate = releaseDate { state.releaseDate = SearchFilterOption(lang: nil, name: releaseDate, searchKey: releaseDate) }
+        if let genre { state.genre = catalog.resolveGenre(genre) }
+        if let sort { state.sort = catalog.resolveSort(sort) }
+        if let duration { state.duration = catalog.resolveDuration(duration) }
+        if let releaseDate { state.releaseDate = catalog.resolveReleaseDate(releaseDate) }
         state.broad = broad
-        state.tags = Set(tags.map { SearchFilterOption(lang: nil, name: $0, searchKey: $0) })
-        state.brands = Set(brands.map { SearchFilterOption(lang: nil, name: $0, searchKey: $0) })
+        state.tags = Set(tags.map { catalog.resolveTag($0) })
+        state.brands = Set(brands.map { catalog.resolveBrand($0) })
         return state
     }
 }

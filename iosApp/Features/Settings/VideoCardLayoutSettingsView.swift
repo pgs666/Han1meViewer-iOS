@@ -97,7 +97,7 @@ struct VideoCardLayoutSettingsView: View {
         case .home:
             // At the start of the fixed-width rail only its leading inset is visible.
             let cardWidth = VideoCardLayoutMetrics.defaultHomeCoverWidth + 2 * VideoCardSurfaceMetrics.padding
-            let fullyVisible = Int((previewWidth - inset + spacing) / (cardWidth + spacing))
+            let fullyVisible = max(1, Int((previewWidth - inset + spacing) / (cardWidth + spacing)))
             return min(Self.sampleCount, fullyVisible)
         case .grid:
             let columns = Int((availableWidth + spacing) / (Self.gridMinimum + spacing))

@@ -10,9 +10,6 @@ import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.http.HttpMethod
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.plugins.logging.LogLevel
-import io.ktor.client.plugins.logging.Logging
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.api.SendingRequest
@@ -23,8 +20,6 @@ import kotlinx.coroutines.CancellationException
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.serialization.kotlinx.json.json
-import kotlinx.serialization.json.Json
 
 internal val ConfirmedLogin = AttributeKey<Boolean>("ConfirmedLogin")
 internal val AllowAnonymousFallback = AttributeKey<Boolean>("AllowAnonymousFallback")
@@ -69,14 +64,6 @@ internal fun createHan1meHttpClient(
     engine: HttpClientEngine? = null,
 ): HttpClient {
     val config: HttpClientConfig<*>.() -> Unit = {
-        install(ContentNegotiation) {
-            json(
-                Json {
-                    ignoreUnknownKeys = true
-                    explicitNulls = false
-                }
-            )
-        }
         install(SiteOriginGuard)
         if (saveCookies != null) {
             install(createClientPlugin("SiteResponseCookies") {
@@ -114,10 +101,9 @@ internal fun createHan1meHttpClient(
                 request.attributes.put(RequestOrigin, request.url.build())
                 request.attributes.put(AnonymousMirror, Unit)
             }
-            exponentialDelay()
-        }
-        install(Logging) {
-            level = LogLevel.NONE
+            // Retries target a different mirror host, so a brief delay is enough
+            // instead of 2–6s exponential backoff.
+            constantDelay(millis = 100L)
         }
         HttpResponseValidator {
             validateResponse { response ->

@@ -32,6 +32,10 @@ final class OnlineWatchHistoryViewModel: PaginatedViewModel<OnlineWatchHistorySc
         self.feature = feature
     }
 
+    deinit {
+        mutationTask?.cancel()
+    }
+
     func changeSortMode(_ mode: SortMode) {
         guard sortMode != mode else { return }
         sortMode = mode
@@ -39,30 +43,43 @@ final class OnlineWatchHistoryViewModel: PaginatedViewModel<OnlineWatchHistorySc
     }
 
     func delete(at offsets: IndexSet) {
-        guard case .loaded(let snapshot) = state else { return }
+        let snapshot: OnlineWatchHistoryScreenSnapshot
+        switch state {
+        case .loaded(let current):
+            snapshot = current
+            let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            state = .loaded(snapshot.removing(videoCodes: videoCodes))
+            enqueueDeletes(videoCodes: videoCodes, csrfToken: snapshot.csrfToken)
+        case .loadingMore(let current):
+            snapshot = current
+            let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
+            state = .loadingMore(snapshot.removing(videoCodes: videoCodes))
+            enqueueDeletes(videoCodes: videoCodes, csrfToken: snapshot.csrfToken)
+        case .idle, .loading, .failed:
+            return
+        }
+    }
 
-        let videoCodes = offsets.map { snapshot.videos[$0].videoCode }
-        state = .loaded(snapshot.removing(videoCodes: videoCodes))
+    private func enqueueDeletes(videoCodes: [String], csrfToken: String?) {
+        guard !videoCodes.isEmpty else { return }
         actionErrorMessage = nil
-
         let feature = feature
-        let csrfToken = snapshot.csrfToken
-        mutationTask?.cancel()
+        let previousTask = mutationTask
         mutationTask = Task { [weak self] in
-            guard let self else { return }
+            await previousTask?.value
+            guard !Task.isCancelled else { return }
             do {
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    for videoCode in videoCodes {
-                        group.addTask {
-                            _ = try await feature.remove(videoCode: videoCode, csrfToken: csrfToken)
-                        }
-                    }
-                    try await group.waitForAll()
+                for videoCode in videoCodes {
+                    try Task.checkCancellation()
+                    _ = try await feature.remove(videoCode: videoCode, csrfToken: csrfToken)
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard let self, !Task.isCancelled else { return }
                 CloudflareChallengeCenter.requestChallengeIfNeeded(for: error)
-                actionErrorMessage = ErrorMessage.userFriendly(error)
-                load()
+                self.actionErrorMessage = ErrorMessage.userFriendly(error)
+                self.load()
             }
         }
     }
