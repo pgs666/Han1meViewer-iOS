@@ -188,7 +188,8 @@ struct HomeView: View {
                     .equatable()
                 }
             }
-            .padding(.vertical, 12)
+            .padding(.top, Self.usesTopSafeAreaBar ? 0 : 12)
+            .padding(.bottom, 12)
         }
 
         if #available(iOS 18.0, *) {
@@ -221,6 +222,13 @@ struct HomeView: View {
     ///    the end (so newly added server sections still surface).
     /// Saved keys that don't correspond to any section in the snapshot
     /// are silently ignored.
+    private static var usesTopSafeAreaBar: Bool {
+        if #available(iOS 26.0, *) {
+            return true
+        }
+        return false
+    }
+
     private func orderedSections(_ sections: [HomeSectionRow]) -> [HomeSectionRow] {
         let hidden = Set(homeSectionHiddenRaw.split(separator: ",").map(String.init))
         let filtered = sections.filter { !hidden.contains($0.key) }
@@ -268,7 +276,10 @@ private struct HomeLargeTitleView: View {
         Text("首页")
             .font(.largeTitle.bold())
             .padding(.horizontal, 16)
-            .padding(.top, 4)
+            .padding(.top, {
+                if #available(iOS 26.0, *) { return 0 }
+                return 4
+            }())
             .opacity(titleState.showsInlineTitle ? 0 : 1)
             .accessibilityAddTraits(.isHeader)
     }
@@ -279,15 +290,17 @@ private struct HomeInlineTitleBar: View {
     let usesBarMaterial: Bool
 
     var body: some View {
+        // Keep a constant height inside safeAreaBar on iOS 26; conditionally
+        // inserting/removing the title mutates ScrollView.contentInsets.top
+        // mid-scroll and causes a visible bounce/jump.
         Group {
             if usesBarMaterial {
+                title.background(.bar)
+            } else {
                 title
-                    .background(.bar)
-                    .opacity(titleState.showsInlineTitle ? 1 : 0)
-            } else if titleState.showsInlineTitle {
-                title.transition(.opacity)
             }
         }
+        .opacity(titleState.showsInlineTitle ? 1 : 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
