@@ -3,9 +3,12 @@ import Han1meShared
 
 struct HomeView: View {
     @StateObject private var viewModel: HomeViewModel
+    @StateObject private var titleState = HomeScrollTitleState()
     private let videoFeature: VideoFeature
     private let commentFeature: CommentFeature
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.searchFeature) private var searchFeature
+    @AppStorage(VideoCardGridPreference.key) private var preferredColumns = VideoCardGridPreference.automatic
     /// User-customised home-section ordering. Stored as a comma-separated
     /// list of section keys in NSUserDefaults for the active site.
     /// Edited by HomeSectionOrderView (设置 → 首页栏目排序). Empty = use
@@ -20,11 +23,10 @@ struct HomeView: View {
     /// in the section-order page to bring it back.
     @AppStorage(HomeSectionStorage.current.hiddenKey) private var homeSectionHiddenRaw: String = "aiGenerated"
 
-    /// Vertical scroll offset of the loaded home content, used to fade the
-    /// self-drawn large "首页" title into a compact inline header on scroll.
-    /// See docs/known-issues/nav-bar-title-crossfade-over-player.md for why
-    /// the title is drawn manually instead of via .navigationTitle.
-    @State private var scrollOffset: CGFloat = 0
+    /// Measured once at the root ScrollView so individual category rails
+    /// don't each trigger a second layout pass + duplicate image resize
+    /// when scrolling into view on iPad.
+    @State private var viewportWidth: CGFloat = 0
 
     init(environment: SharedAppEnvironment) {
         self.videoFeature = environment.videoFeature()
@@ -40,7 +42,37 @@ struct HomeView: View {
                 // popping back from VideoDetailView. The large title is drawn
                 // inside the content instead (option 3 in the known-issue doc).
                 .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: HomeRoute.self) { route in
+                    switch route {
+                    case .video(let videoCode):
+                        VideoDetailView(
+                            videoCode: videoCode,
+                            videoFeature: videoFeature,
+                            commentFeature: commentFeature
+                        )
+                    case .section(let key, let title):
+                        if let searchFeature {
+                            ArtistVideosView(
+                                title: title,
+                                mode: .homeSection(SearchLaunchRequest(
+                                    sectionKey: key,
+                                    sectionTitle: title
+                                )),
+                                searchFeature: searchFeature,
+                                videoFeature: videoFeature,
+                                commentFeature: commentFeature
+                            )
+                        }
+                    }
+                }
                 .logScreen("Home")
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.size.width.rounded(.down)
+                } action: { width in
+                    if width > 0, width != viewportWidth {
+                        viewportWidth = width
+                    }
+                }
                 .task {
                     viewModel.loadIfNeeded()
                 }
@@ -50,11 +82,9 @@ struct HomeView: View {
         }
     }
 
-    /// 0 while the large title is fully visible, ramping to 1 once the user
-    /// has scrolled ~36pt — the crossover point where the large title has
-    /// left and the compact inline title takes over.
-    private var inlineTitleProgress: Double {
-        min(1, max(0, Double(scrollOffset) / 36))
+    private var resolvedCardWidth: CGFloat {
+        let requested = VideoCardGridPreference.requestedCount(preferredColumns)
+        return VideoCardLayoutMetrics.homeCoverWidth(requested: requested, viewportWidth: viewportWidth)
     }
 
     @ViewBuilder
@@ -98,10 +128,33 @@ struct HomeView: View {
                 .background(Color(.systemGroupedBackground))
             }
         case .loaded(let snapshot):
-            ScrollView {
-                // Scroll-offset sentinel: minY in the named space tracks the
-                // content's vertical movement so the self-drawn title can
-                // collapse like a system large title.
+            let sections = orderedSections(snapshot.sections)
+            let cardWidth = resolvedCardWidth
+            let showsMoreLink = searchFeature != nil
+            loadedScrollView(
+                banner: snapshot.banner,
+                sections: sections,
+                cardWidth: cardWidth,
+                showsMoreLink: showsMoreLink
+            )
+            // Compact inline title that fades in once the large title has
+            // scrolled away, mirroring the system large→inline collapse.
+            .overlay(alignment: .top) {
+                HomeInlineTitleBar(titleState: titleState)
+            }
+            .background(Color(.systemGroupedBackground))
+        }
+    }
+
+    @ViewBuilder
+    private func loadedScrollView(
+        banner: HomeBannerRow?,
+        sections: [HomeSectionRow],
+        cardWidth: CGFloat,
+        showsMoreLink: Bool
+    ) -> some View {
+        let scroll = ScrollView {
+            if #unavailable(iOS 18.0) {
                 GeometryReader { proxy in
                     Color.clear.preference(
                         key: HomeScrollOffsetPreferenceKey.self,
@@ -109,58 +162,45 @@ struct HomeView: View {
                     )
                 }
                 .frame(height: 0)
-
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    // Self-drawn large title (option 3, see known-issue doc).
-                    // Fades out as it scrolls under the inline header overlay.
-                    Text("首页")
-                        .font(.largeTitle.bold())
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                        .opacity(1 - inlineTitleProgress)
-
-                    if let banner = snapshot.banner {
-                        HomeBannerView(
-                            banner: banner,
-                            videoFeature: videoFeature,
-                            commentFeature: commentFeature,
-                            usesCompactBanner: horizontalSizeClass == .regular
-                        )
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, horizontalSizeClass == .regular ? 10 : 0)
-                    }
-
-                    ForEach(orderedSections(snapshot.sections)) { section in
-                        HomeCategorySection(
-                            section: section,
-                            videoFeature: videoFeature,
-                            commentFeature: commentFeature
-                        )
-                    }
-                }
-                .padding(.vertical, 12)
             }
-            .coordinateSpace(name: "homeScroll")
-            .onPreferenceChange(HomeScrollOffsetPreferenceKey.self) { value in
-                // Clamp to the 0...36pt title cross-fade range so scrolling
-                // below 36pt stops invalidating HomeView.body every frame.
-                let clamped = min(36, max(0, value.rounded()))
-                if clamped != scrollOffset {
-                    scrollOffset = clamped
+
+            LazyVStack(alignment: .leading, spacing: 18) {
+                HomeLargeTitleView(titleState: titleState)
+
+                if let banner {
+                    HomeBannerView(
+                        banner: banner,
+                        usesCompactBanner: horizontalSizeClass == .regular
+                    )
+                    .equatable()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, horizontalSizeClass == .regular ? 10 : 0)
+                }
+
+                ForEach(sections) { section in
+                    HomeCategorySection(
+                        section: section,
+                        cardWidth: cardWidth,
+                        showsMoreLink: showsMoreLink
+                    )
+                    .equatable()
                 }
             }
-            // Compact inline title that fades in once the large title has
-            // scrolled away, mirroring the system large→inline collapse.
-            .overlay(alignment: .top) {
-                Text("首页")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(.bar)
-                    .opacity(inlineTitleProgress)
-                    .allowsHitTesting(false)
+            .padding(.vertical, 12)
+        }
+
+        if #available(iOS 18.0, *) {
+            scroll.onScrollGeometryChange(for: Bool.self) { geometry in
+                (geometry.contentOffset.y + geometry.contentInsets.top) > 28
+            } action: { _, isScrolled in
+                titleState.setVisible(isScrolled)
             }
-            .background(Color(.systemGroupedBackground))
+        } else {
+            scroll
+                .coordinateSpace(name: "homeScroll")
+                .onPreferenceChange(HomeScrollOffsetPreferenceKey.self) { value in
+                    titleState.setVisible(value > 28)
+                }
         }
     }
 
@@ -202,8 +242,53 @@ struct HomeView: View {
     }
 }
 
-/// Reports HomeView's scroll offset so the self-drawn large title can
-/// collapse into a compact inline header (option 3, see
+private enum HomeRoute: Hashable {
+    case video(String)
+    case section(key: String, title: String)
+}
+
+@MainActor
+private final class HomeScrollTitleState: ObservableObject {
+    @Published private(set) var showsInlineTitle = false
+
+    func setVisible(_ visible: Bool) {
+        guard showsInlineTitle != visible else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            showsInlineTitle = visible
+        }
+    }
+}
+
+private struct HomeLargeTitleView: View {
+    @ObservedObject var titleState: HomeScrollTitleState
+
+    var body: some View {
+        Text("首页")
+            .font(.largeTitle.bold())
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .opacity(titleState.showsInlineTitle ? 0 : 1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct HomeInlineTitleBar: View {
+    @ObservedObject var titleState: HomeScrollTitleState
+
+    var body: some View {
+        Text("首页")
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(.bar)
+            .opacity(titleState.showsInlineTitle ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Reports HomeView's scroll offset on iOS 16–17 so the self-drawn large title
+/// can collapse into a compact inline header (option 3, see
 /// docs/known-issues/nav-bar-title-crossfade-over-player.md).
 private struct HomeScrollOffsetPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -212,18 +297,14 @@ private struct HomeScrollOffsetPreferenceKey: PreferenceKey {
     }
 }
 
-private struct HomeBannerView: View {
+private struct HomeBannerView: View, Equatable {
     let banner: HomeBannerRow
-    let videoFeature: VideoFeature
-    let commentFeature: CommentFeature
     let usesCompactBanner: Bool
 
     var body: some View {
         Group {
             if let videoCode = banner.videoCode, !videoCode.isEmpty {
-                NavigationLink {
-                    VideoDetailView(videoCode: videoCode, videoFeature: videoFeature, commentFeature: commentFeature)
-                } label: {
+                NavigationLink(value: HomeRoute.video(videoCode)) {
                     bannerContent
                 }
                 .buttonStyle(.plain)
@@ -278,11 +359,10 @@ private struct HomeBannerView: View {
     }
 }
 
-private struct HomeCategorySection: View {
+private struct HomeCategorySection: View, Equatable {
     let section: HomeSectionRow
-    let videoFeature: VideoFeature
-    let commentFeature: CommentFeature
-    @Environment(\.searchFeature) private var searchFeature
+    let cardWidth: CGFloat
+    let showsMoreLink: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -290,22 +370,12 @@ private struct HomeCategorySection: View {
                 Text(section.title)
                     .font(.headline.weight(.bold))
                     .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
 
                 Spacer()
 
-                if let searchFeature {
-                    NavigationLink {
-                        ArtistVideosView(
-                            title: section.title,
-                            mode: .homeSection(SearchLaunchRequest(
-                                sectionKey: section.key,
-                                sectionTitle: section.title
-                            )),
-                            searchFeature: searchFeature,
-                            videoFeature: videoFeature,
-                            commentFeature: commentFeature
-                        )
-                    } label: {
+                if showsMoreLink {
+                    NavigationLink(value: HomeRoute.section(key: section.key, title: section.title)) {
                         Text("更多")
                             .font(.caption.weight(.semibold))
                     }
@@ -313,12 +383,11 @@ private struct HomeCategorySection: View {
             }
             .padding(.horizontal, VideoCardLayoutMetrics.homeSideInset)
 
-            HomeVideoCardRail { cardWidth in
+            HomeVideoCardRail(fixedCardWidth: cardWidth) { width in
                 ForEach(section.videos) { video in
-                    NavigationLink {
-                        VideoDetailView(videoCode: video.videoCode, videoFeature: videoFeature, commentFeature: commentFeature)
-                    } label: {
-                        HomeVideoCard(video: video, width: cardWidth)
+                    NavigationLink(value: HomeRoute.video(video.videoCode)) {
+                        HomeVideoCard(video: video, width: width)
+                            .equatable()
                     }
                     .buttonStyle(.plain)
                 }
@@ -328,35 +397,54 @@ private struct HomeCategorySection: View {
 }
 
 /// Measure the visible scroll viewport, not the unbounded width of its content.
-/// Settings previews use this same rail and card.
+/// Settings previews use this same rail and card; HomeView passes a pre-measured
+/// `fixedCardWidth` to avoid per-rail secondary layout passes during scrolling.
 struct HomeVideoCardRail<Content: View>: View {
     @AppStorage(VideoCardGridPreference.key) private var preferredColumns = VideoCardGridPreference.automatic
     @State private var viewportWidth: CGFloat = 0
+    private let fixedCardWidth: CGFloat?
     private let content: (CGFloat) -> Content
 
-    init(@ViewBuilder content: @escaping (CGFloat) -> Content) {
+    init(
+        fixedCardWidth: CGFloat? = nil,
+        @ViewBuilder content: @escaping (CGFloat) -> Content
+    ) {
+        self.fixedCardWidth = fixedCardWidth
         self.content = content
     }
 
     var body: some View {
-        let requested = VideoCardGridPreference.requestedCount(preferredColumns)
-        let width = VideoCardLayoutMetrics.homeCoverWidth(requested: requested, viewportWidth: viewportWidth)
-        ScrollView(.horizontal, showsIndicators: false) {
+        let width: CGFloat = {
+            if let fixedCardWidth {
+                return fixedCardWidth
+            }
+            let requested = VideoCardGridPreference.requestedCount(preferredColumns)
+            return VideoCardLayoutMetrics.homeCoverWidth(requested: requested, viewportWidth: viewportWidth)
+        }()
+
+        let rail = ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: VideoCardLayoutMetrics.spacing) {
                 content(width)
             }
             .padding(.horizontal, VideoCardLayoutMetrics.homeSideInset)
         }
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.size.width.rounded(.down)
-        } action: { width in
-            viewportWidth = width
+
+        if fixedCardWidth == nil {
+            rail.onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.size.width.rounded(.down)
+            } action: { measured in
+                if measured != viewportWidth {
+                    viewportWidth = measured
+                }
+            }
+        } else {
+            rail
         }
     }
 }
 
-struct HomeVideoCard: View {
+struct HomeVideoCard: View, Equatable {
     let video: HomeVideoRow
     let width: CGFloat
 
@@ -370,6 +458,10 @@ struct HomeVideoCard: View {
         return min(roundedWidth, 640)
     }
 
+    private var hasCoverMetadata: Bool {
+        (video.views?.isEmpty == false) || (video.duration?.isEmpty == false)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             VideoCardCover(
@@ -378,29 +470,31 @@ struct HomeVideoCard: View {
                 layout: .landscape,
                 cornerRadius: 12
             ) {
-                VStack(spacing: 0) {
-                    Spacer()
-                    LinearGradient(
-                        colors: [.clear, Color(.secondarySystemBackground).opacity(0.94)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 36)
-                    .overlay(alignment: .bottom) {
-                        HStack(spacing: 5) {
-                            if let views = video.views, !views.isEmpty {
-                                Label(views, systemImage: "play.circle")
+                if hasCoverMetadata {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        LinearGradient(
+                            colors: [.clear, Color.black.opacity(0.72)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 36)
+                        .overlay(alignment: .bottom) {
+                            HStack(spacing: 5) {
+                                if let views = video.views, !views.isEmpty {
+                                    Label(views, systemImage: "play.circle")
+                                }
+                                Spacer(minLength: 8)
+                                if let duration = video.duration, !duration.isEmpty {
+                                    Label(duration, systemImage: "clock")
+                                }
                             }
-                            Spacer(minLength: 8)
-                            if let duration = video.duration, !duration.isEmpty {
-                                Label(duration, systemImage: "clock")
-                            }
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.bottom, 5)
                         }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .padding(.bottom, 5)
                     }
                 }
             }

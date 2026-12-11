@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Han1meShared
+import Nuke
 
 @MainActor
 final class HomeViewModel: ObservableObject {
@@ -14,6 +15,7 @@ final class HomeViewModel: ObservableObject {
     @Published private(set) var state: State = .idle
 
     private let homeFeature: HomeFeature
+    private let imagePrefetcher = ImagePrefetcher(destination: .memoryCache)
     private var loadTask: Task<Void, Never>?
     private var trailerTask: Task<Void, Never>?
     private var loadGeneration = 0
@@ -25,6 +27,7 @@ final class HomeViewModel: ObservableObject {
     deinit {
         loadTask?.cancel()
         trailerTask?.cancel()
+        imagePrefetcher.stopPrefetching()
     }
 
     func loadIfNeeded() {
@@ -64,6 +67,7 @@ final class HomeViewModel: ObservableObject {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             let home = HomeScreenSnapshot(snapshot)
             state = .loaded(home)
+            prefetchInitialCovers(for: home)
             if !AppDomain.isAVSite, !home.sections.contains(where: { $0.key == Self.trailerKey }) {
                 startTrailerLoad(generation: generation)
             }
@@ -88,6 +92,23 @@ final class HomeViewModel: ObservableObject {
         return hidden.split(separator: ",").contains(Substring(trailerKey))
     }
 
+    private func prefetchInitialCovers(for home: HomeScreenSnapshot) {
+        var requests: [ImageRequest] = []
+        if let bannerUrl = home.banner?.imageUrl.flatMap(URL.init(string:)) {
+            requests.append(ImageRequest(url: bannerUrl, processors: [.resize(width: 440)]))
+        }
+        let defaultCoverWidth = VideoCardLayoutMetrics.defaultHomeCoverWidth
+        for section in home.sections.prefix(3) {
+            for video in section.videos.prefix(6) {
+                if let url = video.coverUrl.flatMap(URL.init(string:)) {
+                    requests.append(ImageRequest(url: url, processors: [.resize(width: defaultCoverWidth)]))
+                }
+            }
+        }
+        guard !requests.isEmpty else { return }
+        imagePrefetcher.startPrefetching(with: requests)
+    }
+
     private func startTrailerLoad(generation: Int) {
         let homeFeature = self.homeFeature
         trailerTask = Task { [weak self, homeFeature] in
@@ -109,7 +130,7 @@ final class HomeViewModel: ObservableObject {
     }
 }
 
-struct HomeScreenSnapshot {
+struct HomeScreenSnapshot: Equatable {
     let banner: HomeBannerRow?
     var sections: [HomeSectionRow]
 
@@ -136,7 +157,7 @@ struct HomeScreenSnapshot {
     }
 }
 
-struct HomeBannerRow {
+struct HomeBannerRow: Equatable {
     let title: String
     let description: String?
     let imageUrl: String?
@@ -147,7 +168,7 @@ struct HomeBannerRow {
     }
 }
 
-struct HomeSectionRow: Identifiable {
+struct HomeSectionRow: Identifiable, Equatable {
     let key: String
     let title: String
     let videos: [HomeVideoRow]
@@ -231,7 +252,7 @@ struct HomeSectionRow: Identifiable {
     }
 }
 
-struct HomeVideoRow: Identifiable {
+struct HomeVideoRow: Identifiable, Equatable {
     let videoCode: String
     let title: String
     let coverUrl: String?

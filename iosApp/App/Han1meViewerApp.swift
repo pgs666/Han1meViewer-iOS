@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Han1meShared
+import Nuke
 
 @main
 struct Han1meViewerApp: App {
@@ -58,6 +59,21 @@ struct Han1meViewerApp: App {
 
     init() {
         CrashReporter.install()
+        Self.configureImagePipeline()
+    }
+
+    private static func configureImagePipeline() {
+        var config = ImagePipeline.Configuration.withDataCache(
+            name: "com.github.kean.Nuke.Cache",
+            sizeLimit: 200 * 1024 * 1024
+        )
+        let imageCache = ImageCache.shared
+        imageCache.costLimit = 100 * 1024 * 1024
+        imageCache.countLimit = 250
+        config.imageCache = imageCache
+        config.isDecompressionEnabled = true
+        config.isTaskCoalescingEnabled = true
+        ImagePipeline.shared = ImagePipeline(configuration: config)
     }
 
     var body: some Scene {

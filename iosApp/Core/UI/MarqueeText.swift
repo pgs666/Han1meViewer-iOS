@@ -26,6 +26,8 @@ struct MarqueeText: View {
     var gap: CGFloat = 32
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var containerWidth: CGFloat = 0
+    @State private var isAnimating = false
 
     private static let widthCache: NSCache<NSString, NSNumber> = {
         let cache = NSCache<NSString, NSNumber>()
@@ -33,39 +35,64 @@ struct MarqueeText: View {
         return cache
     }()
 
+    private struct AnimationKey: Equatable {
+        let text: String
+        let distance: CGFloat
+        let needsScroll: Bool
+    }
+
     var body: some View {
         let naturalWidth = Self.measuredWidth(text: text, font: uiFont)
-        GeometryReader { container in
-            let needsScroll = !reduceMotion && naturalWidth > container.size.width && container.size.width > 0
-            ZStack(alignment: .leading) {
-                if needsScroll {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-                        let elapsed = timeline.date.timeIntervalSinceReferenceDate
-                        let distance = naturalWidth + gap
-                        let phase = CGFloat(
-                            (elapsed * Double(speed))
-                                .truncatingRemainder(dividingBy: Double(distance))
-                        )
-                        HStack(spacing: gap) {
-                            singleLine
-                            singleLine
-                        }
-                        .offset(x: -phase)
-                    }
-                } else {
-                    Text(text)
-                        .font(Font(uiFont))
-                        .foregroundStyle(color)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+        let needsScroll = !reduceMotion && containerWidth > 0 && naturalWidth > containerWidth
+        let distance = naturalWidth + gap
+        let duration = max(0.5, Double(distance / speed))
+
+        ZStack(alignment: .leading) {
+            if needsScroll {
+                HStack(spacing: gap) {
+                    singleLine
+                    singleLine
                 }
+                .offset(x: isAnimating ? -distance : 0)
+                .animation(
+                    isAnimating
+                        ? .linear(duration: duration).repeatForever(autoreverses: false)
+                        : nil,
+                    value: isAnimating
+                )
+            } else {
+                Text(text)
+                    .font(Font(uiFont))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .frame(width: container.size.width, alignment: .leading)
-            .clipped()
         }
-        // Fix vertical extent to a single line of the given font; without
-        // this the GeometryReader fills its parent's full height.
-        .frame(height: uiFont.lineHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Fix vertical extent to a single line of the given font.
+        .frame(height: ceil(uiFont.lineHeight), alignment: .leading)
+        .clipped()
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width.rounded(.down)
+        } action: { newWidth in
+            if newWidth != containerWidth {
+                containerWidth = newWidth
+            }
+        }
+        .task(id: AnimationKey(text: text, distance: distance, needsScroll: needsScroll)) {
+            isAnimating = false
+            guard needsScroll else { return }
+            // Commit the x=0 frame before triggering the Core Animation repeatForever loop
+            // so the animation runs purely on the render server with zero per-frame SwiftUI diffs.
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            guard !Task.isCancelled else { return }
+            isAnimating = true
+        }
+        .onDisappear {
+            isAnimating = false
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 
     private var singleLine: some View {

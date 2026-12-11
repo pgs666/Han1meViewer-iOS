@@ -35,11 +35,8 @@ struct VideoCardCover<Overlay: View>: View {
 
     var body: some View {
         ZStack {
-            Color.gray.opacity(0.18)
-
             CachedRemoteImage(urlString: urlString, resizeWidth: resizeWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
 
             overlay
         }

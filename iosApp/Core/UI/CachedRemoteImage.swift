@@ -32,15 +32,15 @@ struct CachedRemoteImage: View {
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else {
-                Rectangle()
-                    .fill(Color.gray.opacity(0.18))
+                Color(.tertiarySystemFill)
                     .overlay {
-                        if state.error != nil {
+                        if state.error != nil && retryAttempt >= Self.retryDelays.count {
                             Image(systemName: "photo")
                                 .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                     }
-                    .task(id: "\(retryAttempt)-\(state.error != nil)") {
+                    .task(id: RetryTaskID(attempt: retryAttempt, hasError: state.error != nil)) {
                         guard state.error != nil,
                               retryAttempt < Self.retryDelays.count else {
                             return
@@ -56,8 +56,15 @@ struct CachedRemoteImage: View {
         }
         .id(retryAttempt)
         .onChange(of: urlString) { _ in
-            retryAttempt = 0
+            if retryAttempt != 0 {
+                retryAttempt = 0
+            }
         }
+    }
+
+    private struct RetryTaskID: Equatable {
+        let attempt: Int
+        let hasError: Bool
     }
 
     private var imageRequest: ImageRequest? {
