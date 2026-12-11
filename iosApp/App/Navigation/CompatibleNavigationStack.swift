@@ -52,9 +52,15 @@ private struct ObservedNavigationStack<Content: View>: View {
     let content: () -> Content
 
     var body: some View {
-        NavigationStack {
+        let stack = NavigationStack {
             content()
                 .toolbar(controller.visibility, for: .tabBar)
+        }
+
+        if #available(iOS 26.0, *) {
+            stack.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            stack
         }
     }
 }

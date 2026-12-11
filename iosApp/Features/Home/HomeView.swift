@@ -128,21 +128,23 @@ struct HomeView: View {
                 .background(Color(.systemGroupedBackground))
             }
         case .loaded(let snapshot):
-            let sections = orderedSections(snapshot.sections)
-            let cardWidth = resolvedCardWidth
-            let showsMoreLink = searchFeature != nil
-            loadedScrollView(
+            let scroll = loadedScrollView(
                 banner: snapshot.banner,
-                sections: sections,
-                cardWidth: cardWidth,
-                showsMoreLink: showsMoreLink
+                sections: orderedSections(snapshot.sections),
+                cardWidth: resolvedCardWidth,
+                showsMoreLink: searchFeature != nil
             )
-            // Compact inline title that fades in once the large title has
-            // scrolled away, mirroring the system large→inline collapse.
-            .overlay(alignment: .top) {
-                HomeInlineTitleBar(titleState: titleState)
-            }
             .background(Color(.systemGroupedBackground))
+
+            if #available(iOS 26.0, *) {
+                scroll.safeAreaBar(edge: .top, spacing: 0) {
+                    HomeInlineTitleBar(titleState: titleState, usesBarMaterial: false)
+                }
+            } else {
+                scroll.overlay(alignment: .top) {
+                    HomeInlineTitleBar(titleState: titleState, usesBarMaterial: true)
+                }
+            }
         }
     }
 
@@ -274,16 +276,27 @@ private struct HomeLargeTitleView: View {
 
 private struct HomeInlineTitleBar: View {
     @ObservedObject var titleState: HomeScrollTitleState
+    let usesBarMaterial: Bool
 
     var body: some View {
+        Group {
+            if usesBarMaterial {
+                title
+                    .background(.bar)
+                    .opacity(titleState.showsInlineTitle ? 1 : 0)
+            } else if titleState.showsInlineTitle {
+                title.transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var title: some View {
         Text("首页")
             .font(.headline)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(.bar)
-            .opacity(titleState.showsInlineTitle ? 1 : 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 
