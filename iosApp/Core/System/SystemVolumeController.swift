@@ -43,7 +43,6 @@ enum SystemVolumeController {
         let v = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
         v.isHidden = false
         v.alpha = 0.0001
-        v.showsRouteButton = false
         window.addSubview(v)
         volumeView = v
     }

@@ -148,6 +148,8 @@ final class DownloadManager: NSObject, ObservableObject {
     /// main thread, throttled to >= 5s deltas unless forced (e.g. reset to 0).
     func updatePlaybackPosition(videoCode: String, quality: String, positionMillis: Int64, force: Bool = false) {
         guard let store else { return }
+        // DownloadStore only wraps the thread-safe SQLDelight native driver.
+        nonisolated(unsafe) let playbackStore = store
         let clamped = max(0, positionMillis)
         let key = "\(videoCode)|\(quality)"
         if !force, clamped > 0, let last = lastSavedPlaybackMillis[key], abs(clamped - last) < 5_000 {
@@ -155,7 +157,7 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         lastSavedPlaybackMillis[key] = clamped
         playbackPersistQueue.async {
-            store.updatePlaybackPosition(videoCode: videoCode, quality: quality, positionMillis: clamped)
+            playbackStore.updatePlaybackPosition(videoCode: videoCode, quality: quality, positionMillis: clamped)
         }
     }
 
@@ -272,17 +274,15 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private func restoreMissingCovers(from rows: [DownloadItem]) {
         guard !rows.isEmpty else { return }
-        let itemsToCheck = rows.map { ($0, DownloadFileStore.coverURL(videoCode: $0.videoCode, quality: $0.quality)) }
-        Task.detached(priority: .utility) { [weak self] in
-            let missing = itemsToCheck.compactMap { item, url -> DownloadItem? in
-                FileManager.default.fileExists(atPath: url.path) ? nil : item
-            }
-            guard !missing.isEmpty else { return }
-            await MainActor.run {
-                guard let self else { return }
-                for item in missing {
-                    self.scheduleCoverDownload(for: item)
+        let coverURLs = rows.map { DownloadFileStore.coverURL(videoCode: $0.videoCode, quality: $0.quality) }
+        Task { [weak self] in
+            let missing = await Task.detached(priority: .utility) {
+                coverURLs.indices.filter { index in
+                    !FileManager.default.fileExists(atPath: coverURLs[index].path)
                 }
+            }.value
+            for index in missing {
+                self?.scheduleCoverDownload(for: rows[index])
             }
         }
     }
@@ -297,29 +297,27 @@ final class DownloadManager: NSObject, ObservableObject {
         let entries = missingSize.map {
             ($0.videoCode, $0.quality, DownloadFileStore.videoURL(videoCode: $0.videoCode, quality: $0.quality))
         }
-        Task.detached(priority: .utility) { [weak self] in
-            var sizes: [(String, String, Int64)] = []
-            for (code, quality, url) in entries {
-                if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), size > 0 {
-                    sizes.append((code, quality, size))
+        Task { [weak self] in
+            let sizes = await Task.detached(priority: .utility) {
+                entries.compactMap { code, quality, url -> (String, String, Int64)? in
+                    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          size > 0 else { return nil }
+                    return (code, quality, Int64(size))
                 }
-            }
-            guard !sizes.isEmpty else { return }
-            await MainActor.run {
-                guard let self, let store = self.store else { return }
-                for (code, quality, size) in sizes {
-                    guard let idx = self.items.firstIndex(where: { $0.videoCode == code && $0.quality == quality }),
-                          self.items[idx].state == .finished else { continue }
-                    store.updateProgress(
-                        videoCode: code,
-                        quality: quality,
-                        downloadedBytes: size,
-                        totalBytes: size,
-                        state: Int32(DownloadState.finished.rawValue)
-                    )
-                    self.items[idx].totalBytes = size
-                    self.items[idx].downloadedBytes = size
-                }
+            }.value
+            guard let self, let store = self.store else { return }
+            for (code, quality, size) in sizes {
+                guard let idx = self.items.firstIndex(where: { $0.videoCode == code && $0.quality == quality }),
+                      self.items[idx].state == .finished else { continue }
+                store.updateProgress(
+                    videoCode: code,
+                    quality: quality,
+                    downloadedBytes: size,
+                    totalBytes: size,
+                    state: Int32(DownloadState.finished.rawValue)
+                )
+                self.items[idx].totalBytes = size
+                self.items[idx].downloadedBytes = size
             }
         }
     }

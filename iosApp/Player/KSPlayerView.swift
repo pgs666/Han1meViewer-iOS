@@ -506,9 +506,13 @@ struct KSPlayerView: View {
         speedSampleTask = Task { @MainActor in
             while !Task.isCancelled {
                 if loadingHUDController.isVisible {
-                    currentSpeedText = networkSpeedSampler.sample(
+                    let speed = await networkSpeedSampler.sample(
                         player: coordinator.playerLayer?.player
                     )
+                    guard !Task.isCancelled else { return }
+                    if loadingHUDController.isVisible {
+                        currentSpeedText = speed
+                    }
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }

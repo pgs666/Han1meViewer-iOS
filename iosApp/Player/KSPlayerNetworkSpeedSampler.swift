@@ -13,6 +13,7 @@ final class KSPlayerNetworkSpeedSampler: ObservableObject {
     private var lastLoadedEnd: Double?
     private var lastSampleAt: Date?
     private var smoothedBytesPerSecond: Double?
+    private var estimatedBitrate: Double?
     private var idleSampleCount = 0
 
     func reset() {
@@ -21,6 +22,7 @@ final class KSPlayerNetworkSpeedSampler: ObservableObject {
         lastLoadedEnd = nil
         lastSampleAt = nil
         smoothedBytesPerSecond = nil
+        estimatedBitrate = nil
         idleSampleCount = 0
     }
 
@@ -31,7 +33,7 @@ final class KSPlayerNetworkSpeedSampler: ObservableObject {
         return player as? AVPlayer
     }
 
-    func sample(player: Any?) -> String? {
+    func sample(player: Any?) async -> String? {
         guard let avPlayer = avPlayer(from: player), let item = avPlayer.currentItem else {
             reset()
             return nil
@@ -65,9 +67,18 @@ final class KSPlayerNetworkSpeedSampler: ObservableObject {
             } else if elapsed >= 0.25,
                       let loadedEnd,
                       let previousLoadedEnd,
-                      loadedEnd > previousLoadedEnd,
-                      let bitsPerSecond = estimatedMediaBitrate(for: item) {
-                rawSpeed = ((loadedEnd - previousLoadedEnd) / elapsed) * bitsPerSecond / 8
+                      loadedEnd > previousLoadedEnd {
+                let bitrate: Double?
+                if let estimatedBitrate {
+                    bitrate = estimatedBitrate
+                } else {
+                    bitrate = await estimatedMediaBitrate(for: item)
+                }
+                guard !Task.isCancelled, sampledItem === item, avPlayer.currentItem === item else { return nil }
+                if let bitrate {
+                    estimatedBitrate = bitrate
+                    rawSpeed = ((loadedEnd - previousLoadedEnd) / elapsed) * bitrate / 8
+                }
             }
         }
 
@@ -105,11 +116,14 @@ final class KSPlayerNetworkSpeedSampler: ObservableObject {
             .max()
     }
 
-    private func estimatedMediaBitrate(for item: AVPlayerItem) -> Double? {
-        let bitrate = item.tracks
-            .compactMap(\.assetTrack)
-            .reduce(Float(0)) { $0 + max($1.estimatedDataRate, 0) }
-        return bitrate > 0 ? Double(bitrate) : nil
+    private func estimatedMediaBitrate(for item: AVPlayerItem) async -> Double? {
+        var bitrate = 0.0
+        for track in item.tracks.compactMap(\.assetTrack) {
+            if let dataRate = try? await track.load(.estimatedDataRate), dataRate.isFinite, dataRate > 0 {
+                bitrate += Double(dataRate)
+            }
+        }
+        return bitrate > 0 ? bitrate : nil
     }
 
     private func format(bytesPerSecond: Double) -> String {

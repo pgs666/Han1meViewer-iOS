@@ -96,7 +96,8 @@ final class VideoDetailViewModel: ObservableObject {
             return
         }
         lastSavedPlaybackMillis = millis
-        let feature = videoFeature
+        // This operation only updates history through the thread-safe SQLDelight native driver.
+        nonisolated(unsafe) let feature = videoFeature
         let code = snapshot.videoCode
         playbackPersistQueue.async {
             feature.recordPlaybackPosition(
