@@ -252,7 +252,7 @@ struct HomeView: View {
     }
 }
 
-private enum HomeRoute: Hashable {
+enum HomeRoute: Hashable {
     case video(String)
     case section(key: String, title: String)
 }

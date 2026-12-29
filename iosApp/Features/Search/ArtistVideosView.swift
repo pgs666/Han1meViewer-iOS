@@ -136,19 +136,11 @@ struct ArtistVideosView: View {
             } else {
                 VideoCardGrid(defaultColumns: gridColumns, alignment: .leading) {
                     ForEach(snapshot.results) { video in
-                        NavigationLink {
-                            VideoDetailView(
-                                videoCode: video.videoCode,
-                                videoFeature: videoFeature,
-                                commentFeature: commentFeature
-                            )
-                        } label: {
-                            SearchVideoCard(video: video, coverLayout: coverLayout)
-                        }
-                        .buttonStyle(.plain)
-                        .onAppear {
-                            viewModel.loadMoreIfNeeded(currentItemID: video.id)
-                        }
+                        videoLink(for: video)
+                            .buttonStyle(.plain)
+                            .onAppear {
+                                viewModel.loadMoreIfNeeded(currentItemID: video.id)
+                            }
                     }
                 }
                 .padding(16)
@@ -172,6 +164,26 @@ struct ArtistVideosView: View {
             // Refresh in place instead of load(), which blanks the grid to a
             // spinner (state=.loading) before refilling — the jarring jump.
             await viewModel.refresh()
+        }
+    }
+
+    @ViewBuilder
+    private func videoLink(for video: SearchVideoRow) -> some View {
+        let card = SearchVideoCard(video: video, coverLayout: coverLayout)
+        if case .homeSection = mode {
+            // Mixing Home's value-based section push with a destination closure
+            // here stalls SwiftUI during the detail transition on iPadOS 16.
+            NavigationLink(value: HomeRoute.video(video.videoCode)) { card }
+        } else {
+            NavigationLink {
+                VideoDetailView(
+                    videoCode: video.videoCode,
+                    videoFeature: videoFeature,
+                    commentFeature: commentFeature
+                )
+            } label: {
+                card
+            }
         }
     }
 

@@ -241,6 +241,32 @@ class KsoupHtmlParserTest {
     }
 
     @Test
+    fun parsesDeferredPlaybackSourcesAlongsideLegacySources() {
+        val html = """
+            <video id="player">
+              <source data-src="//vdownload.hembed.com/720.mp4?key=a%2Bb&amp;part=1" type="video/mp4" size="720" selected>
+              <source data-src="" src="/480.mp4" size="480">
+              <source data-src="/1080.mp4" src="/placeholder.mp4" size="1080">
+              <track src="/captions.vtt">
+            </video>
+        """.trimIndent()
+
+        val sources = parser.parseVideo(html, "1").sources
+        assertEquals(listOf("1080P", "720P", "480P"), sources.map { it.label })
+        assertEquals("https://hanime1.me/1080.mp4", sources.first().url)
+        assertEquals("https://hanime1.me/480.mp4", sources.last().url)
+        val selected = sources.single { it.isDefault }
+        assertEquals("video/mp4", selected.contentType)
+        assertEquals("https://vdownload.hembed.com/720.mp4?key=a%2Bb&part=1", selected.url)
+
+        val backup = KsoupHtmlParser("https://hanime1.me") { true }
+        assertEquals(
+            "https://1497203185.rsc.cdn77.org/720.mp4?key=a%2Bb&part=1",
+            backup.parseVideo(html, "1").sources.single { it.isDefault }.url,
+        )
+    }
+
+    @Test
     fun dropsQuickActionTagAnchorsByStructureNotText() {
         // Real tag anchors are the FIRST child of `.single-video-tag` and
         // carry an href. The site's quick-action buttons (add/remove a tag

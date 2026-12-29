@@ -306,10 +306,12 @@ class KsoupHtmlParser internal constructor(
 
     private fun parsePlaybackSources(body: Element, useBackupCdn: Boolean): List<PlaybackSource> {
         val declaredSources = body.selectFirst("video#player")
-            ?.children()
+            ?.select("source")
             ?.mapNotNull { source ->
-                val url = source.absUrl("src").ifBlank { source.attr("src") }
-                if (url.isBlank()) return@mapNotNull null
+                // The site copies data-src into src just before initializing the player.
+                val attribute = if (source.attr("data-src").isNotBlank()) "data-src" else "src"
+                val rawUrl = source.attr(attribute).trim().ifEmpty { return@mapNotNull null }
+                val url = source.absUrl(attribute).ifBlank { rawUrl }
                 PlaybackSource(
                     label = source.attr("size")
                         .ifBlank { "auto" }
@@ -576,6 +578,7 @@ class KsoupHtmlParser internal constructor(
         Ksoup.parse(html, baseUri).apply {
             if (useBackupCdn) {
                 rewriteMediaAttribute("img[src], video[src], source[src]", "src")
+                rewriteMediaAttribute("source[data-src]", "data-src")
                 rewriteMediaAttribute("video[poster]", "poster")
             }
         }
