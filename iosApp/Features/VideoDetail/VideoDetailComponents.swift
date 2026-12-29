@@ -286,6 +286,11 @@ private struct ActivityView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        controller.completionWithItemsHandler = { activity, completed, _, _ in
+            if completed, activity == .copyToPasteboard {
+                ClipboardVideoLinkPresenter.didCopyVideoLink()
+            }
+        }
         controller.popoverPresentationController?.sourceView = controller.view
         controller.popoverPresentationController?.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 0, height: 0)
         return controller

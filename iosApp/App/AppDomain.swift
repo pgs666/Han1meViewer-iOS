@@ -79,7 +79,21 @@ enum AppDomain {
     }
 
     static var isAVSite: Bool {
-        currentHost == "javchu.com" || currentHost.hasSuffix(".javchu.com")
+        cookieDomain("javchu.com", matches: currentHost)
+    }
+
+    /// A video ID only has meaning within the selected catalog.
+    static func videoLinkPath(for url: URL) -> [String]? {
+        guard let host = url.host?.lowercased(),
+              cookieDomain("javchu.com", matches: host) == isAVSite else { return nil }
+        let path = url.pathComponents.filter { $0 != "/" }
+        if usesCustomMirror, host == currentHost, let base = URL(string: currentBaseURL) {
+            let prefix = base.pathComponents.filter { $0 != "/" }
+            guard url.port == base.port, path.starts(with: prefix) else { return nil }
+            return Array(path.dropFirst(prefix.count))
+        }
+        guard options.contains(where: { host == $0.host || host == "www.\($0.host)" }) else { return nil }
+        return path
     }
 
     static func cookieDomain(_ cookieDomain: String, matches host: String) -> Bool {

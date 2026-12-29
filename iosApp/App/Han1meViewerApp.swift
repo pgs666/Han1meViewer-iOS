@@ -95,6 +95,7 @@ struct Han1meViewerApp: App {
                 .onOpenURL { url in
                     handleDeepLink(url)
                 }
+                .modifier(ClipboardVideoLinkPresenter(presentedVideo: $deepLinkedVideo))
                 .sheet(item: $deepLinkedVideo) { item in
                     CompatibleNavigationStack {
                         VideoDetailView(
@@ -221,13 +222,36 @@ private enum MainTab: Hashable {
     case search
 }
 
-private struct DeepLinkedVideo: Identifiable {
+struct DeepLinkedVideo: Identifiable {
     let videoCode: String
 
     var id: String { videoCode }
 }
 
-private enum DeepLinkParser {
+enum DeepLinkParser {
+    private static let videoPaths = ["watch", "videos", "video"]
+    private static let appSchemes = ["han1me", "hanimeviewer"]
+
+    static func clipboardVideoCode(from url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), url.user == nil, url.password == nil else { return nil }
+        if !appSchemes.contains(scheme) {
+            guard scheme == "https" || scheme == "http",
+                  let path = AppDomain.videoLinkPath(for: url),
+                  let first = path.first, videoPaths.contains(first.lowercased()),
+                  path.count == 1 || path.count == 2 else { return nil }
+            if path.count == 2 {
+                return numericCode(path[1])
+            }
+        }
+        return videoCode(from: url).flatMap(numericCode)
+    }
+
+    private static func numericCode(_ code: String) -> String? {
+        guard code.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(code), value > 0 else { return nil }
+        return code
+    }
+
     static func videoCode(from url: URL) -> String? {
         if let queryVideoCode = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?
@@ -238,17 +262,17 @@ private enum DeepLinkParser {
         }
 
         let pathParts = url.pathComponents.filter { $0 != "/" }
-        if let markerIndex = pathParts.firstIndex(where: { ["watch", "videos", "video"].contains($0.lowercased()) }),
+        if let markerIndex = pathParts.firstIndex(where: { videoPaths.contains($0.lowercased()) }),
            pathParts.indices.contains(markerIndex + 1) {
             return pathParts[markerIndex + 1].trimmedNonEmpty
         }
 
-        if ["han1me", "hanimeviewer"].contains(url.scheme?.lowercased() ?? ""),
+        if appSchemes.contains(url.scheme?.lowercased() ?? ""),
            let host = url.host?.trimmedNonEmpty {
             if host.allSatisfy({ $0.isNumber }) {
                 return host
             }
-            if ["watch", "videos", "video"].contains(host.lowercased()) {
+            if videoPaths.contains(host.lowercased()) {
                 return pathParts.first?.trimmedNonEmpty
             }
         }

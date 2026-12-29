@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var cacheSizeText = String(localized: "计算中…")
     @State private var crashReportSummary: String? = nil
     @AppStorage(AppLogger.enabledKey) private var diagnosticLoggingEnabled = true
+    @AppStorage(ClipboardVideoLinkPresenter.enabledKey) private var detectClipboardLinks = false
     @State private var logSizeText = "—"
     @State private var selectedDomain = AppDomain.usesCustomMirror
         ? "custom:\(AppDomain.currentHomeURL)"
@@ -319,6 +320,14 @@ struct SettingsView: View {
     @ViewBuilder
     private var appInfoSection: some View {
         Section("应用") {
+            Toggle(isOn: $detectClipboardLinks) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("识别剪贴板视频链接")
+                    Text("打开或返回应用时，检测到视频链接会询问是否打开。请在系统提示时允许粘贴。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             SettingsInfoRow(title: "版本", value: appVersion)
             if let repositoryURL = URL(string: "https://github.com/pgs666/Han1meViewer-iOS") {
                 Link(destination: repositoryURL) {
